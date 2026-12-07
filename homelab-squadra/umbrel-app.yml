@@ -2,7 +2,7 @@ manifestVersion: 1
 id: homelab-squadra
 category: ai
 name: Squadra
-version: "1.8.0"
+version: "1.8.1"
 tagline: A dashboard for your Claude Code assistants
 description: >-
   Give jobs to a team of Claude Code assistants from any browser. Each assistant
@@ -21,7 +21,7 @@ description: >-
   Unaffiliated with Anthropic.
 releaseNotes: >-
   Saved ideas have their own tab, with steps to tick and to send to Yuvomi.
-  Copies of files an assistant already has are recognised and not studied again.
+  You can give directions for a material or an idea. Files an assistant already has wait for you.
   Videos from links are downloaded with MeTube, when that app is installed.
 developer: homelab
 website: https://github.com/1hpe/umbrel-store
