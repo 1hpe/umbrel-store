@@ -64,7 +64,27 @@ function md(src) {
   return o;
 }
 
-let timer, seen = '', tab = 'lavori', opened = new Set(), drafts = {}, wheel = 0;
+// Each assistant has an icon and a colour. The colours stay between teal and pink, so they look like one family.
+const ICONS = {
+  coordinatore: '<circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5V12M12 12l-5.5 4.8M12 12l5.5 4.8"/>',
+  sistemista: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
+  casa: '<path d="M3 11.5 12 4l9 7.5M5.5 9.8V20h13V9.8M10 20v-6h4v6"/>',
+  salute: '<path d="M12 20s-8-4.9-8-10.6A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.4C20 15.100 12 20 12 20z"/>',
+  commercialista: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+  finanze: '<path d="M4 4v16h16M8 15l4-5 3 3 5-7"/>',
+  avvocato: '<path d="M12 4v16M8 20h8M5 7h14M5 7l-2.500 6h5zM19 7l-2.500 6h5zM2.500 13a2.500 2.500 0 0 0 5 0M16.500 13a2.500 2.500 0 0 0 5 0"/>',
+  carriera: '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M9 8V5h6v3M3 13h18"/>',
+  insegnante: '<path d="M12 6.500C10 5 7 4.500 3 4.500v14c4 0 7 .5 9 2 2-1.500 5-2 9-2v-14c-4 0-7 .5-9 2zM12 6.500v14"/>',
+  consigliere: '<circle cx="12" cy="12" r="9"/><path d="m15.500 8.500-2 5-5 2 2-5z"/>',
+  cinema: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M16 5v14M3 9.700h5M3 14.300h5M16 9.700h5M16 14.300h5"/>',
+  _inbox: '<path d="M3 13 6 5h12l3 8v6H3zM3 13h5.500a3.500 3.500 0 0 0 7 0H21"/>',
+};
+const svg = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
+const icon = id => Object.hasOwn(ICONS, id) ? h('span', { className: 'ico', html: svg(ICONS[id]) }) : h('span', { className: 'ico' }, id[0].toUpperCase());
+// Known assistants have a fixed place, so a new one does not change the colour of the others.
+const hue = id => { const k = Object.keys(ICONS).indexOf(id), n = k < 0 ? [...id].reduce((a, c) => a * 31 + c.charCodeAt(0) >>> 0, 7) % 97 : k; return '--c:hsl(' + Math.round(172 + (n * .618034 % 1) * 156) + ' 82% 74%)'; };
+
+let timer, goal = '', allLog = false, seen = '', tab = 'lavori', opened = new Set(), drafts = {}, wheel = 0;
 const route = () => decodeURIComponent(location.hash.slice(1));
 const loop = fn => { clearTimeout(timer); const me = ++wheel; const go = async () => { if (me !== wheel) return; if (!document.hidden || !seen) try { await fn(); } catch (e) { if (e.message) say(e.message); } if (me === wheel) timer = setTimeout(go, 3000); }; return go(); };
 
@@ -78,24 +98,53 @@ function login() {
 }
 
 function home() {
+  const up = h('div'), box = h('div'); let over = 0;
+  app.replaceChildren(up, box);
+  const open1 = (id, job) => { if (job) { opened.add(job); goal = job; } location.hash = id; };
+  // Files can be dropped straight on an assistant, or on the inbox.
+  const target = (el, url, where) => onDrop(el, files => sendFiles(url, files, up, where), on => { over = on; });
+  const card = a => target(h('button', { className: 'ass', style: hue(a.id), 'data-id': a.id, onclick: () => open1(a.id) },
+    h('span', { className: 'capo' }, icon(a.id), h('strong', {}, a.nome)), h('span', { className: 'ruolo' }, a.ruolo),
+    h('span', { className: 'segni' }, a.alLavoro && tag('in corso', a.attivita || 'Al lavoro'), a.daApprovare > 0 && tag('da approvare', a.daApprovare + ' da approvare'), a.coda > 0 && tag('in coda', a.coda + ' in coda'),
+      a.errori > 0 && tag('errore', a.errori === 1 ? '1 errore' : a.errori + ' errori'), a.nuovi > 0 && tag('', a.nuovi === 1 ? '1 materiale nuovo' : a.nuovi + ' materiali nuovi'),
+      !(a.alLavoro || a.daApprovare || a.coda || a.errori || a.nuovi) && tag('', 'Libero'))), '/api/a/' + encodeURIComponent(a.id) + '/materiali', a.nome);
   return loop(async () => {
     const d = await api('/api/squadra'), s = JSON.stringify(d);
-    if (s === seen) return; seen = s;
-    const n = d.assistenti.reduce((a, x) => a + x.daApprovare, 0), focus = document.activeElement?.dataset?.id;
-    app.replaceChildren(...[
-      h('div', { className: 'testata' }, h('h1', {}, 'Squadra'), h('span', { className: 'spazio' }), n ? tag('da approvare', n === 1 ? '1 proposta da approvare' : n + ' proposte da approvare') : null, h('button', { onclick: () => { location.hash = '_inbox'; } }, d.inbox.tutti ? `Inbox (${d.inbox.tutti})` : 'Inbox'), d.inbox.scegli > 0 && tag('da scegliere', d.inbox.scegli + ' da scegliere'), window !== top && h('button', { onclick: () => open(location.href, '_blank', 'noopener') }, 'Apri a tutto schermo')),
+    if (s === seen || over) return; seen = s;
+    const n = d.assistenti.reduce((a, x) => a + x.daApprovare, 0), focus = document.activeElement?.dataset?.id, top0 = box.querySelector('.log ul')?.scrollTop || 0;
+    const name = id => d.assistenti.find(a => a.id === id)?.nome || id;
+    const log = h('section', { className: 'foglio log' + (allLog ? ' tutto' : ''), 'aria-label': 'Attività' }, h('h2', {}, 'Attività'),
+      d.log.length ? h('ul', {}, d.log.map(j => h('li', {}, h('button', { className: j.stato === 'in corso' ? 'ora' : '', style: hue(j.agente), 'data-id': j.id, onclick: () => open1(j.agente, j.id) }, icon(j.agente),
+        h('span', { className: 'cosa' }, h('span', { className: 'chi' }, h('strong', {}, name(j.agente)), h('time', {}, when(j.ora))), h('span', { className: 'titolo' }, j.titolo), tag(j.stato, j.stato === 'in corso' ? j.attivita || 'Al lavoro' : j.stato))))))
+        : h('p', { className: 'soft' }, 'Ancora nessuna attività.'),
+      d.log.length > 3 && h('button', { className: 'altro', 'data-id': 'altro', onclick: e => { allLog = !allLog; e.target.closest('.log').classList.toggle('tutto', allLog); e.target.textContent = allLog ? 'Mostra meno' : 'Mostra tutte'; } }, allLog ? 'Mostra meno' : 'Mostra tutte'));
+    box.replaceChildren(...[
+      h('div', { className: 'testata' }, h('img', { className: 'logo', src: '/icon.svg', alt: '' }), h('h1', {}, 'Squadra'), h('span', { className: 'spazio' }), n ? tag('da approvare', n === 1 ? '1 proposta da approvare' : n + ' proposte da approvare') : null, d.inbox.scegli > 0 && tag('da scegliere', d.inbox.scegli + ' da scegliere'),
+        target(h('button', { className: 'pieno', 'data-id': '_inbox', onclick: () => open1('_inbox') }, d.inbox.tutti ? `Inbox (${d.inbox.tutti})` : 'Inbox'), '/api/inbox', 'Inbox'), window !== top && h('button', { onclick: () => open(location.href, '_blank', 'noopener') }, 'Apri a tutto schermo')),
       !d.claude && h('div', { className: 'allerta' }, 'Claude non è ancora collegato. Aggiungi CLAUDE_CODE_OAUTH_TOKEN nelle impostazioni dell\'app su Umbrel.'),
-      d.assistenti.length ? h('div', { className: 'griglia' }, d.assistenti.map(a => h('button', { className: 'ass', 'data-id': a.id, onclick: () => { location.hash = a.id; } },
-        h('strong', {}, a.nome), h('span', { className: 'ruolo' }, a.ruolo),
-        h('span', { className: 'segni' }, a.alLavoro && tag('in corso', a.attivita || 'Al lavoro'), a.daApprovare > 0 && tag('da approvare', a.daApprovare + ' da approvare'), a.coda > 0 && tag('in coda', a.coda + ' in coda'),
-          a.errori > 0 && tag('errore', a.errori === 1 ? '1 errore' : a.errori + ' errori'), a.nuovi > 0 && tag('', a.nuovi === 1 ? '1 materiale nuovo' : a.nuovi + ' materiali nuovi'),
-          !(a.alLavoro || a.daApprovare || a.coda || a.errori || a.nuovi) && tag('', 'Libero')))))
-        : h('p', {}, 'Nessun assistente trovato nella cartella Squadra.')].filter(Boolean));
-    if (focus) app.querySelector(`[data-id="${focus}"]`)?.focus();
+      h('div', { className: 'piano' }, h('div', {}, d.assistenti.length ? [h('p', { className: 'soft solo-mouse' }, 'Trascina i file su un assistente: finiscono nei suoi materiali.'), h('div', { className: 'griglia' }, d.assistenti.map(card))] : h('p', {}, 'Nessun assistente trovato nella cartella Squadra.')), log)].filter(Boolean));
+    const ul = box.querySelector('.log ul'); if (ul) ul.scrollTop = top0;
+    if (focus) box.querySelector(`[data-id="${focus}"]`)?.focus({ preventScroll: true });
   });
 }
 
-async function sendFiles(url, files, host) {
+// Calls upload with the dropped files. Folders cannot be sent by the browser as they are.
+function onDrop(el, upload, mark = () => {}) {
+  const on = v => { el.classList.toggle('sopra', v); mark(v); };
+  el.addEventListener('dragover', e => { if (!e.dataTransfer.types.includes('Files')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; on(true); });
+  el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) on(false); });
+  el.addEventListener('drop', e => {
+    e.preventDefault(); on(false);
+    const items = [...e.dataTransfer.items].filter(i => i.kind === 'file'), files = items.filter(i => !i.webkitGetAsEntry?.()?.isDirectory).map(i => i.getAsFile()).filter(Boolean);
+    if (files.length < items.length) say('Le cartelle non si possono trascinare: apri la cartella e trascina i file.');
+    if (files.length) upload(files);
+  });
+  return el;
+}
+// A file dropped beside the target would replace the page.
+for (const e of ['dragover', 'drop']) addEventListener(e, ev => { if (ev.dataTransfer?.types.includes('Files') && !ev.defaultPrevented) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'none'; } });
+
+async function sendFiles(url, files, host, where) {
   const bar = h('progress', { max: 1, value: 0 }), lab = h('p', { className: 'soft' }), box = h('div', { className: 'foglio' }, lab, bar); host.prepend(box);
   let done = 0;
   for (const [i, f] of files.entries()) {
@@ -109,13 +158,12 @@ async function sendFiles(url, files, host) {
       }); done++;
     } catch (e) { say(`${f.name}: ${e.message}`); }
   }
-  box.remove(); if (done) say(done === 1 ? 'File caricato.' : done + ' file caricati.');
+  box.remove(); if (done) say((where ? where + ': ' : '') + (done === 1 ? '1 file caricato.' : done + ' file caricati.'));
 }
 function dropZone(upload) {
   const pick = h('input', { type: 'file', multiple: true, hidden: true, onchange: e => upload([...e.target.files]) });
   const zone = h('div', { className: 'zona' }, h('p', {}, 'Trascina qui foto, video, audio, PDF, Word o testi'), h('div', { className: 'riga' }, h('button', { onclick: () => pick.click() }, 'Scegli file'), pick));
-  for (const [e, on] of [['dragover', 1], ['dragleave', 0], ['drop', 0]]) zone.addEventListener(e, ev => { ev.preventDefault(); zone.classList.toggle('sopra', !!on); if (e === 'drop') upload([...ev.dataTransfer.files]); });
-  return zone;
+  return onDrop(zone, upload);
 }
 const thumb = (m, url) => m.tipo === 'foto' && !/hei[cf]$/i.test(m.nome) && m.peso < 15e6 ? h('img', { className: 'mini', loading: 'lazy', alt: '', src: url }) : h('span', { className: 'mini' }, m.tipo);
 
@@ -128,7 +176,7 @@ function inbox() {
   const t = h('textarea', { placeholder: 'Incolla un link o un testo', 'aria-label': 'Link o testo', value: drafts.inbox || '', oninput: e => { drafts.inbox = e.target.value; } });
   const upload = async files => { if (busy || !files.length) return; busy = true; await sendFiles(U, files, bodyEl); busy = false; await refresh(true).catch(() => {}); };
   bodyEl.append(dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); t.value = drafts.inbox = ''; say('Salvato nell\'inbox.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'spazio' }), h('button', {}, 'Salva'))), list, tele);
-  app.replaceChildren(h('div', { className: 'testata' }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), h('h1', {}, 'Inbox')), bodyEl);
+  app.replaceChildren(h('div', { className: 'testata' }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), icon('_inbox'), h('h1', {}, 'Inbox')), bodyEl);
   const name = id => d.assistenti.find(a => a.id === id)?.nome || id;
   const move = (f, assistente, progetto) => act(async () => { await api(U + '/sposta', 'POST', { nome: f.nome, assistente, progetto }); say('Spostato: ' + name(assistente) + '.'); await refresh(true); });
   const url = f => x => U + '/file?p=' + encodeURIComponent(f.nome + x);
@@ -155,7 +203,7 @@ function person(id) {
   const U = '/api/a/' + encodeURIComponent(id); let d, busy = false, note;
   const nome = id[0].toUpperCase() + id.slice(1).replace(/-/g, ' ');
   const bodyEl = h('div'), bar = h('div', { className: 'schede', role: 'tablist' });
-  app.replaceChildren(h('div', { className: 'testata' }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), h('h1', {}, nome)), bar, bodyEl);
+  app.replaceChildren(h('div', { className: 'testata', style: hue(id) }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), icon(id), h('h1', {}, nome)), bar, bodyEl);
   const tabs = () => bar.replaceChildren(...[['lavori', 'Lavori'], ['materiali', 'Materiali'], ['risultati', 'Risultati'], ['quaderno', 'Quaderno']].map(([k, t]) => {
     const n = k === 'lavori' ? d.lavori.filter(j => j.stato === 'da approvare').length : k === 'materiali' ? d.materiali.filter(m => m.stato === 'nuovo').length : 0;
     return h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; note = null; tabs(); draw(); } }, n ? `${t} (${n})` : t);
@@ -164,6 +212,7 @@ function person(id) {
     const x = await api(U), s = JSON.stringify(x);
     if (s === seen && !force) return; seen = s; d = x; tabs();
     if (tab !== 'quaderno' || !note) draw();
+    if (goal) { bodyEl.querySelectorAll('details.lavoro')[d.lavori.findIndex(j => j.id === goal)]?.scrollIntoView({ block: 'start' }); goal = ''; }
   };
   const fileUrl = p => U + '/file?p=' + encodeURIComponent(p);
   const draft = (k, at) => h('textarea', { ...at, value: drafts[k] || '', 'data-k': k, oninput: e => { drafts[k] = e.target.value; } });

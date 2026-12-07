@@ -340,7 +340,21 @@ function agents() {
       daApprovare: js.filter(j => j.stato === 'da approvare').length, errori: js.filter(j => j.stato === 'errore').length, nuovi: m.filter(x => x.stato === 'nuovo').length };
   });
 }
+// What was done and what is going on, newest first.
+const order = { 'in corso': 2, 'in coda': 1 };
+const activity = () => [...jobs.values()].sort((a, b) => (order[b.stato] || 0) - (order[a.stato] || 0) || b.aggiornato.localeCompare(a.aggiornato)).slice(0, 60)
+  .map(j => ({ id: j.id, agente: j.agente, titolo: j.messaggi[0].testo.trim().split('\n')[0].slice(0, 160), stato: j.stato, attivita: j.attivita || undefined, ora: j.aggiornato }));
 const view = j => ({ ...j, sessione: undefined, riprendibile: !!j.sessione });
+
+// ---------- copy of the history ----------
+// The job history lives in the app's private data. A copy next to the assistants makes their folder enough to start again. No keys or sessions here.
+function keepCopy() {
+  try {
+    const to = path.join(ROOT, '_backup'); fs.mkdirSync(to, { recursive: true });
+    for (const f of fs.readdirSync(DATA)) if (f === 'lavori' || f === 'inbox.json' || /^materiali-[a-z0-9-]+\.json$/.test(f)) fs.cpSync(path.join(DATA, f), path.join(to, f), { recursive: true, filter: s => !s.endsWith('.tmp') });
+  } catch (e) { console.error('Copia dello storico:', e.message); }
+}
+setTimeout(keepCopy, 20e3).unref(); setInterval(keepCopy, 3600e3).unref();
 
 // ---------- night study ----------
 setInterval(() => {
@@ -606,7 +620,7 @@ const server = http.createServer(async (req, res) => {
       return send({ ok: true });
     }
     if (!logged(req)) throw new Bad(401, 'Devi entrare.');
-    if (u.pathname === '/api/squadra') { const l = inboxFiles(); return send({ assistenti: agents(), claude: claudeReady(), trascrizione: !!WHISPER, inbox: { tutti: l.length, scegli: l.filter(f => f.stato === 'da scegliere').length } }); }
+    if (u.pathname === '/api/squadra') { const l = inboxFiles(); return send({ assistenti: agents(), log: activity(), claude: claudeReady(), trascrizione: !!WHISPER, inbox: { tutti: l.length, scegli: l.filter(f => f.stato === 'da scegliere').length } }); }
 
     if (seg[1] === 'inbox') {
       const a = seg[2], find = n => { const f = inboxFiles().find(f => f.nome === n); if (!f) throw new Bad(404, 'Il file non è più nell\'inbox.'); return f; };
