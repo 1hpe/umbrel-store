@@ -2,7 +2,7 @@ manifestVersion: 1
 id: homelab-squadra
 category: ai
 name: Squadra
-version: "1.1.0"
+version: "1.2.0"
 tagline: A dashboard for your Claude Code assistants
 description: >-
   Give jobs to a team of Claude Code assistants from any browser. Each assistant
@@ -20,8 +20,7 @@ description: >-
 
   Unaffiliated with Anthropic.
 releaseNotes: >-
-  New inbox: drop any file in Squadra/_inbox and the coordinator sends it to the right assistant.
-  Optional private Telegram bot to save files, links and messages from the phone.
+  Photos and text sent together on Telegram now stay together: one album is sorted and studied as one material.
 developer: homelab
 website: https://github.com/1hpe/umbrel-store
 submitter: homelab
