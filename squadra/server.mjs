@@ -92,16 +92,16 @@ const RULES = {
 // Services at home. Each one is used only by the assistants named here, and only with Claude.
 const LINKS = {
   yuvomi: { nome: 'Yuvomi', chi: YUVOMI, url: E.SQUADRA_YUVOMI_MCP, key: E.SQUADRA_YUVOMI_TOKEN, servono: ['SQUADRA_YUVOMI_MCP', 'SQUADRA_YUVOMI_TOKEN'] },
-  homeassistant: { nome: 'Home Assistant', chi: ['sistemista'], url: E.SQUADRA_HA_MCP, servono: ['SQUADRA_HA_MCP'] },
+  homeassistant: { nome: 'Home Assistant', chi: ['sistemista'], url: E.SQUADRA_HA_MCP, key: E.SQUADRA_HA_TOKEN, facoltativa: 'SQUADRA_HA_TOKEN', servono: ['SQUADRA_HA_MCP'] },
   unraid: { nome: 'Unraid', chi: ['sistemista'], url: E.SQUADRA_UNRAID_MCP, servono: ['SQUADRA_UNRAID_MCP'] },
   umbrel: { nome: 'Umbrel', chi: ['sistemista'], url: E.SQUADRA_UMBREL_MCP, key: E.SQUADRA_UMBREL_TOKEN, servono: ['SQUADRA_UMBREL_MCP', 'SQUADRA_UMBREL_TOKEN'] },
 };
-const linked = l => l.servono.every(k => E[k]?.trim()), bearer = l => l.key ? { Authorization: 'Bearer ' + l.key.trim() } : {};
+const linked = l => l.servono.every(k => E[k]?.trim()), bearer = l => l.key?.trim() ? { Authorization: 'Bearer ' + l.key.trim() } : {};
 // Asks each service who it is. Answers: '' when it works, or what is wrong, without addresses or keys.
 async function checkLink(l) {
   const ask = async (method, params) => {
     const r = await fetch(l.url.trim(), { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000), headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...bearer(l) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-    if (r.status === 401 || r.status === 403) throw new Bad(0, 'Chiave rifiutata.');
+    if (r.status === 401 || r.status === 403) throw new Bad(0, l.facoltativa && !l.key?.trim() ? 'Serve anche ' + l.facoltativa + '.' : 'Chiave rifiutata.');
     if (!r.ok) throw new Bad(0, 'Indirizzo sbagliato o servizio in errore (' + r.status + ').');
     return r;
   };
