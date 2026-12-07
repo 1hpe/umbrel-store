@@ -9,7 +9,7 @@ services:
       PROXY_AUTH_ADD: "false"
 
   web:
-    image: ghcr.io/1hpe/squadra:1.3.0@sha256:6ddc0f9aea1c509228395ef07c78992289a30003de5211844586da0ff771bd08
+    image: ghcr.io/1hpe/squadra:1.4.0@sha256:462c257dd4bd1391a2b2737eb4058a39cc35b49f7c89648eea09252a3eb67341
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 15s
@@ -21,7 +21,8 @@ services:
       WHISPER_URL: http://homelab-squadra_whisper_1:9000
       # Set on the Umbrel only (custom environment of "web"), never in this repo:
       # CLAUDE_CODE_OAUTH_TOKEN, SQUADRA_NOME, SQUADRA_DOMINIO, SQUADRA_CORNICI,
-      # SQUADRA_HA_MCP, SQUADRA_UNRAID_MCP, SQUADRA_UMBREL_MCP, SQUADRA_UMBREL_TOKEN, SQUADRA_TELEGRAM_TOKEN
+      # SQUADRA_HA_MCP, SQUADRA_UNRAID_MCP, SQUADRA_UMBREL_MCP, SQUADRA_UMBREL_TOKEN, SQUADRA_TELEGRAM_TOKEN,
+      # SQUADRA_GEMINI_KEY, SQUADRA_GEMINI_MODELLO (optional)
     volumes:
       - ${APP_DATA_DIR}/data/app:/data
       - ${UMBREL_ROOT}/home/Squadra:/squadra
