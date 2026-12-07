@@ -6,9 +6,9 @@ RUN apt-get update \
  && claude --version
 ENV DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CONFIG_DIR=/data/claude SQUADRA_DIR=/squadra SQUADRA_DATA=/data PORT=8080
 WORKDIR /app
-COPY server.mjs guard.mjs guard.test.mjs ./
+COPY server.mjs guard.mjs guard.test.mjs llm.mjs llm.test.mjs ./
 COPY public ./public
-RUN node --test guard.test.mjs && mkdir -p /data /squadra && chown node:node /data /squadra
+RUN node --test guard.test.mjs llm.test.mjs && mkdir -p /data /squadra && chown node:node /data /squadra
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=60s --timeout=5s --start-period=15s CMD node -e "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
