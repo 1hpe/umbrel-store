@@ -3,6 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
@@ -48,6 +49,39 @@ const agentReady = id => { const a = aiOf(id); return aiReady(a.ai) || aiReady(a
 const service = m => m === 'gemini' ? GEMINI : aiConf().locale;
 const gate = gateway(service);
 let pause = { fino: 0, testo: '' }; // Claude has run out: do not ask again before this time
+// How much of the plan is used. Claude Code says it at every run, as a share of the two windows.
+const USE_FILE = path.join(DATA, 'uso.json'), WINDOWS = { five_hour: '5 ore', seven_day: 'Settimana' };
+let use = readJson(USE_FILE, {});
+function seeUse(m) {
+  const w = m.rate_limit_info?.unifiedWindows || {}, f = {};
+  for (const k of Object.keys(WINDOWS)) if (typeof w[k]?.utilization === 'number') f[k] = { usato: w[k].utilization, fino: w[k].resetsAt * 1000 };
+  if (Object.keys(f).length) { use = { ora: now(), finestre: f }; save(USE_FILE, JSON.stringify(use)); }
+}
+// The estimate of what is waiting. A study has a cost at list prices, and the plan's windows hold about this many dollars.
+// Measured on a Pro plan in December 2026, rounded down: the estimate is rather too high than too low. For another plan, set the two variables.
+const HOLDS = { five_hour: Number(E.SQUADRA_PIANO_5ORE) || 38, seven_day: Number(E.SQUADRA_PIANO_SETTIMANA) || 75 };
+const STUDY_COST = 0.12; // until there are real ones of that kind
+const kindOf = n => /\.album$/i.test(n) ? 'album' : KIND(n);
+function studyCosts() {
+  const by = {}; for (const j of jobs.values()) if (j.tipo === 'studio' && j.costo > 0) (by[kindOf(j.materiale)] ??= []).push(j);
+  return Object.fromEntries(Object.entries(by).map(([k, l]) => { l = l.sort((a, b) => b.creato.localeCompare(a.creato)).slice(0, 20); return [k, l.reduce((n, j) => n + j.costo, 0) / l.length]; }));
+}
+function useNow(waiting) {
+  const c = studyCosts(), costo = waiting.reduce((n, k) => n + (c[k] ?? STUDY_COST), 0);
+  return { ora: use.ora, risorse: waiting.length, finestre: Object.entries(WINDOWS).filter(([k]) => use.finestre?.[k]).map(([k, nome]) => { const w = use.finestre[k], finita = w.fino < Date.now(), usato = finita ? 0 : w.usato; return { nome, usato, finita, fino: new Date(w.fino).toISOString(), dopo: usato + costo / HOLDS[k] }; }) };
+}
+// Asked by hand: the smallest possible question, only to read the numbers.
+let asking = null;
+const askUse = () => asking ??= new Promise((ok, ko) => {
+  const env = { ...E }; for (const k of Object.keys(env)) if (k.startsWith('SQUADRA_')) delete env[k];
+  const p = spawn(CLAUDE, ['-p', '--output-format', 'stream-json', '--verbose', '--model', 'haiku', '--tools', '', '--max-turns', '1', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'], { cwd: os.tmpdir(), env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  let buf = '', seen = false; const t = setTimeout(() => p.kill('SIGKILL'), 60e3);
+  p.on('error', () => { clearTimeout(t); ko(new Bad(502, 'Claude non parte.')); });
+  p.stdout.setEncoding('utf8'); p.stdout.on('data', d => { buf += d; const l = buf.split('\n'); buf = l.pop(); for (const x of l) try { const m = JSON.parse(x); if (m.type === 'rate_limit_event') { seeUse(m); seen = true; } } catch { /* not ours */ } });
+  p.on('close', () => { clearTimeout(t); seen ? ok({ ok: true }) : ko(new Bad(502, 'Claude non ha detto quanto è usato. Riprova più tardi.')); });
+  p.stdin.on('error', () => {}); p.stdin.end('Rispondi solo: ok');
+}).finally(() => { asking = null; });
+
 async function localModels(url) {
   const r = await fetch(url + '/api/tags', { signal: AbortSignal.timeout(6000), redirect: 'error' }).then(r => r.ok ? r.json() : null, () => null);
   return r && (r.models || []).filter(m => !m.capabilities || m.capabilities.includes('tools')).map(m => ({ nome: m.name, peso: m.size, vede: !!m.capabilities?.includes('vision'), pensa: !!m.capabilities?.includes('thinking') })).sort((a, b) => b.peso - a.peso);
@@ -79,7 +113,7 @@ function kick() {
     .finally(() => { j.attivita = null; put(j); running = null; setImmediate(kick); });
 }
 
-const MARK = '[[DA APPROVARE]]';
+const MARK = '[[DA APPROVARE]]', CARD = ['[[PROGETTO]]', '[[FINE]]'];
 const OUTSIDE = path.join(DATA, 'esterni'); // one empty file for each job that has read materials or the web
 // Jobs older than this rule may have read anything.
 if (!fs.existsSync(OUTSIDE)) { fs.mkdirSync(OUTSIDE, { recursive: true }); for (const id of jobs.keys()) fs.writeFileSync(path.join(OUTSIDE, id), ''); }
@@ -138,14 +172,18 @@ async function work(j) {
   if (j.tipo === 'studio' && phase === 'studio' && !j.sessione) prompt = await studyPrompt(j, home);
   if (running.stopped) throw new Error('Fermato');
   if (phase === 'applica') snapshot(home, j.id);
+  const studying = j.tipo === 'studio' && phase === 'studio', first = !j.sessione;
+  if (studying && j.scheda) prompt += '\n\nSe la scheda del progetto cambia, riscrivila intera tra ' + CARD[0] + ' e ' + CARD[1] + '.';
   const r = await run(j, phase, prompt);
+  if (studying && first && r.costo) j.costo = r.costo;
   j.sessione = r.session || j.sessione;
   j.applica = false;
   // Applying may have read the materials, so this conversation no longer gets the web.
   if (phase === 'applica') j.modo = 'materiali';
   let text = r.text.trim();
-  const ask = phase !== 'applica' && text.includes(MARK);
+  let ask = phase !== 'applica' && text.includes(MARK);
   text = text.replaceAll(MARK, '').trim();
+  if (studying) { const c = takeCard(text); text = c.text; if (c.card) j.scheda = c.card; if (j.scheda) ask = true; }
   j.messaggi.push({ da: 'assistente', testo: text, ora: now(), applicato: phase === 'applica' || undefined, ia: r.ia });
   j.stato = phase === 'applica' ? 'applicato' : ask ? 'da approvare' : 'fatto';
 }
@@ -234,6 +272,7 @@ async function runClaude(j, phase, prompt, ia) {
         let m; try { m = JSON.parse(l); } catch { continue; }
         if (m.session_id && !m.parent_tool_use_id) session = m.session_id;
         if (m.type === 'result') res = m;
+        if (m.type === 'rate_limit_event' && !other) seeUse(m);
         if (m.type === 'assistant') for (const c of m.message?.content || []) if (c.type === 'tool_use') {
           const f = c.input?.file_path ? ' ' + path.basename(c.input.file_path) : '';
           j.attivita = (TOOL_TEXT[c.name] || (c.name.startsWith('mcp__') ? (/__create_/.test(c.name) ? 'Aggiunge in ' : 'Controlla ') + (LINKS[c.name.split('__')[1]]?.nome || 'un servizio') : 'Lavora')) + f;
@@ -245,7 +284,7 @@ async function runClaude(j, phase, prompt, ia) {
       if (session) j.sessione = session;
       if (running?.stopped) return ko(new Error('Fermato'));
       if (late) return ko(new Error(`Fermato dopo ${limit / 60e3} minuti. Rispondi "continua" per riprendere.`));
-      if (res && !res.is_error && typeof res.result === 'string') return ok({ text: res.result || '(nessuna risposta)', session });
+      if (res && !res.is_error && typeof res.result === 'string') return ok({ text: res.result || '(nessuna risposta)', session, costo: other ? 0 : res.total_cost_usd });
       if (res?.subtype === 'error_max_turns') return ko(new Error('Troppi passaggi per un lavoro solo. Rispondi "continua" per riprendere.'));
       const why = res?.result || (res?.errors || []).join(' ') || err.trim() || 'uscita ' + code;
       if (other) return ko(Object.assign(new Error(gate.state.errore?.testo || AI[ia] + ': ' + why.slice(0, 400)), { limite: !!gate.state.errore?.limite }));
@@ -320,12 +359,12 @@ function mark(agent, names, stato) {
   }
   save(f, JSON.stringify(known)); return l.length;
 }
-const DONE = ['studiato', 'applicato', 'scartato', 'non serve'];
+const DONE = ['studiato', 'applicato', 'scartato', 'non serve', 'deciso'];
 
 // ---------- copies ----------
 // A material that the assistant already has, among its documents or materials, is never studied on its own.
 // It stays in sight: having a file does not mean that the user has decided what to do with it.
-const plain = t => t.normalize('NFC').toLowerCase().replace(/\[torna all'indice\]\([^)]*\)/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const plain = t => t.normalize('NFC').toLowerCase().replace(/\[torna all'indice\]\([^)]*\)/g, '').replace(/^\*\*stato:\*\* .*$/m, '').replace(/^(\s*[-*] )\[[ x]\]/gm, '$1').replace(/ · in yuvomi/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const prints = new Map();
 // Texts are compared without spaces and punctuation, other files by size and by their two ends.
 function printOf(p) {
@@ -468,10 +507,28 @@ Leggi anche stato.md. Poi rispondi con queste parti, brevi:
 **Cosa dice**: le idee utili, in massimo 5 punti.
 **Quanto è affidabile**: fonte, data, cosa non torna o va verificato.
 **Per te**: cosa c'entra con la sua situazione reale. Se non c'entra o non vale la pena, dillo.
-**Proposta**: una cosa concreta da applicare, con il testo esatto da aggiungere o cambiare e dove. Solo se serve davvero.
 
-Se c'è una proposta che puoi applicare dopo un sì, metti come ultima riga, da sola: ${MARK}
-Se non c'è niente da applicare, non metterla.`;
+Poi chiudi in UNO di questi modi.
+
+A. È qualcosa da realizzare: un progetto, un'idea, un corso, una guida da mettere in pratica. È il caso più comune. Scrivi la scheda del progetto, esattamente in questa forma:
+${CARD[0]}
+# Titolo breve
+
+**Cos'è:** una o due frasi.
+
+**A cosa ti serve:** il vantaggio nella sua situazione reale. Se è poco, dillo.
+
+**Impegno:** tempo, costo e difficoltà. Se li stimi tu, scrivi "stima".
+
+## Passi
+
+- [ ] da 3 a 6 passi, il primo fattibile subito in meno di mezz'ora
+${CARD[1]}
+La salva il programma, se ${NOME} decide di farlo: non serve altro. Prima guarda i nomi in documenti/idee: se il progetto c'è già non rifare la scheda, usa il modo B per aggiungere a quella.
+
+B. È un'informazione da tenere, o un'aggiunta a un progetto che c'è già. Scrivi **Proposta**: il testo esatto da aggiungere o cambiare, e dove. Come ultima riga, da sola: ${MARK}
+
+C. Non serve a niente: dillo e basta.`;
 }
 
 async function fetchLink(u) {
@@ -506,7 +563,8 @@ function agents() {
     const md = read(path.join(ROOT, id, 'CLAUDE.md')), js = ofAgent(id), m = materials(id);
     return { id, ai: aiOf(id).ai, nome: id[0].toUpperCase() + id.slice(1).replace(/-/g, ' '), ruolo: (/## Il tuo incarico\s+([^\n]+)/.exec(md)?.[1] || '').replace(/\*\*/g, ''),
       alLavoro: js.some(j => j.stato === 'in corso'), attivita: js.find(j => j.stato === 'in corso')?.attivita, coda: js.filter(j => j.stato === 'in coda').length,
-      daApprovare: js.filter(j => j.stato === 'da approvare').length, errori: js.filter(j => j.stato === 'errore').length, nuovi: m.filter(x => x.stato === 'nuovo').length };
+      daApprovare: js.filter(j => j.stato === 'da approvare').length, errori: js.filter(j => j.stato === 'errore').length, nuovi: m.filter(x => x.stato === 'nuovo').length,
+      attesa: aiOf(id).ai === 'claude' ? m.filter(x => (x.stato === 'nuovo' && !x.di || x.stato === 'in coda') && x.tipo !== 'altro').map(x => x.tipo) : [] };
   });
 }
 // What was done and what is going on, newest first.
@@ -703,7 +761,7 @@ setTimeout(emptyTrash, 30e3).unref(); setInterval(emptyTrash, 12 * 3600e3).unref
 // ---------- videos from links ----------
 // MeTube, another app on the same Umbrel, downloads them. Only links of known video sites are handed over.
 const METUBE = (E.SQUADRA_METUBE || '').trim().replace(/\/+$/, '');
-const isVideo = u => { try { const x = new URL(u); return !!METUBE && /^https?:$/.test(x.protocol) && /(^|\.)(youtube\.com|youtu\.be|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|reddit\.com|redd\.it|vimeo\.com|twitter\.com|x\.com)$/i.test(x.hostname); } catch { return false; } };
+const isVideo = u => { try { const x = new URL(u); return !!METUBE && /^https?:$/.test(x.protocol) && /(^|\.)(youtube\.com|youtu\.be|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|vimeo\.com|twitter\.com|x\.com)$/i.test(x.hostname); } catch { return false; } };
 // A short link often leads to an address that holds the title.
 const fullAddress = (e, link) => { try { const u = new URL(e.url), s = u.origin + u.pathname; return link.startsWith(s) ? '' : '\nIndirizzo completo: ' + s; } catch { return ''; } };
 // The link becomes an album at once. While this hidden file is there the album counts as still arriving, also after a restart.
@@ -760,19 +818,44 @@ function resumeVideos() {
 
 // ---------- ideas ----------
 // One Markdown file each, in documenti/idee. The boxes and the state are kept in the file, so the assistants see them too.
-const STEP = /^(\s*[-*] \[)([ xX])(\] )(.*?)(\r?)$/, STATE = /^\*\*Stato:\*\* (iniziata|archiviata)\b.*\r?\n(\r?\n)?/m, SENT = ' · in Yuvomi';
+const STEP = /^(\s*[-*] \[)([ xX])(\] )(.*?)(\r?)$/, STATES = ['iniziata', 'rimandata', 'finita', 'archiviata'], STATE = /^\*\*Stato:\*\* (iniziata|rimandata|finita|archiviata)\b.*\r?\n(\r?\n)?/m, SENT = ' · in Yuvomi';
 const ideaDir = id => path.join(ROOT, id, 'documenti', 'idee');
 // The first open box under "Passi", or the first one anywhere.
 function nextStep(lines) {
   const open = (l, i) => STEP.exec(l)?.[2] === ' ' ? i : -1, from = lines.findIndex(l => /^## Passi\s*$/.test(l)), all = lines.map(open).filter(i => i >= 0);
   return all.find(i => i > from) ?? all[0] ?? -1;
 }
+// What the page needs to know about a project. The phase says where it goes: to decide, going on, later, finished, no.
+function describe(t) {
+  const lines = t.split('\n'), s = lines.map((x, riga) => ({ riga, m: STEP.exec(x) })).filter(x => x.m), n = nextStep(lines), stato = STATE.exec(t)?.[1] || '', fatti = s.filter(x => x.m[2] !== ' ').length;
+  const from = lines.findIndex(l => /^## Passi\s*$/.test(l)), open = s.filter(x => x.m[2] === ' ');
+  return { titolo: /^# (.+?)\s*$/m.exec(t)?.[1] || '', testo: t, versione: sha(t), stato, passi: s.length, fatti, prossimo: n < 0 ? '' : STEP.exec(lines[n])[4].replace(SENT, ''), inviato: n >= 0 && lines[n].includes(SENT),
+    aperti: [...open.filter(x => x.riga > from), ...open.filter(x => x.riga <= from)].slice(0, 4).map(x => ({ riga: x.riga, testo: x.m[4].replace(SENT, '') })),
+    fase: stato === 'archiviata' ? 'no' : stato === 'finita' || (s.length && fatti === s.length) ? 'finito' : stato === 'iniziata' ? 'corso' : stato === 'rimandata' ? 'avanti' : 'decidere' };
+}
 function ideas(id) {
   let l; try { l = fs.readdirSync(ideaDir(id), { withFileTypes: true }); } catch { return []; }
-  return l.filter(e => e.isFile() && /\.md$/i.test(e.name) && !e.name.startsWith('.')).map(e => {
-    const t = read(path.join(ideaDir(id), e.name)), lines = t.split('\n'), s = lines.map(x => STEP.exec(x)).filter(Boolean), n = nextStep(lines);
-    return { nome: e.name, titolo: /^# (.+?)\s*$/m.exec(t)?.[1] || e.name.replace(/\.md$/i, ''), testo: t, versione: sha(t), stato: STATE.exec(t)?.[1] || '', passi: s.length, fatti: s.filter(x => x[2] !== ' ').length, prossimo: n < 0 ? '' : STEP.exec(lines[n])[4].replace(SENT, ''), inviato: n >= 0 && lines[n].includes(SENT) };
-  }).sort((a, b) => a.titolo.localeCompare(b.titolo, 'it'));
+  return l.filter(e => e.isFile() && /\.md$/i.test(e.name) && !e.name.startsWith('.')).map(e => { const x = describe(read(path.join(ideaDir(id), e.name))); return { ...x, agente: id, nome: e.name, titolo: x.titolo || e.name.replace(/\.md$/i, '') }; }).sort((a, b) => a.titolo.localeCompare(b.titolo, 'it'));
+}
+// A card written while studying a material. It stays with its job, away from the documents, until the user has read it and decided.
+const cards = id => ofAgent(id).filter(j => j.scheda && j.stato === 'da approvare').map(j => ({ ...describe(j.scheda), agente: id, nome: 'lavoro-' + j.id, lavoro: j.id, da: j.materiale }));
+function takeCard(text) {
+  const a = text.indexOf(CARD[0]), b = text.indexOf(CARD[1], a); if (a < 0) return { text };
+  const card = text.slice(a + CARD[0].length, b < 0 ? undefined : b).replace(/^\s*`{3}\w*\s*$/gm, '').replace(STATE, '').trim().slice(0, 8000), d = describe(card);
+  if (!d.titolo || !d.passi) return { text: text.replaceAll(CARD[0], '').replaceAll(CARD[1], '').trim() };
+  return { card: card + '\n', text: (text.slice(0, a) + (b < 0 ? '' : text.slice(b + CARD[1].length))).replace(/\n\s*`{3}\w*\s*$/, '').trim() || 'Ho preparato la scheda.' };
+}
+function saveCard(j, stato) {
+  const dir = ideaDir(j.agente), name = describe(j.scheda).titolo.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'progetto';
+  fs.mkdirSync(dir, { recursive: true }); const p = freePath(dir, name + '.md');
+  fs.writeFileSync(p, setState(j.scheda, stato) + '\n_Da: ' + path.basename(j.materiale).replace(/_/g, ' ') + '_\n');
+  j.scheda = undefined; j.stato = 'applicato'; j.messaggi.push({ da: 'tu', testo: stato === 'iniziata' ? 'Lo faccio.' : 'Più avanti.', ora: now() }, { da: 'assistente', testo: 'Salvato nei progetti: documenti/idee/' + path.basename(p), ora: now() }); put(j);
+}
+// The projects of everybody. The same one, kept by two assistants, is shown once.
+function board() {
+  const seen = new Map(), out = [];
+  for (const id of fs.readdirSync(ROOT).filter(isAgent)) for (const x of [...cards(id), ...ideas(id)]) { const k = x.nome + x.versione, o = seen.get(k); if (o) (o.anche ??= []).push(id); else { seen.set(k, x); out.push(x); } }
+  return out;
 }
 async function addTask(title, description) {
   const l = LINKS.yuvomi; if (!linked(l)) throw new Bad(409, 'Yuvomi non è collegato.');
@@ -791,14 +874,19 @@ async function changeIdea(id, b) {
   } else if (b.yuvomi) {
     const n = nextStep(lines); if (n < 0) throw new Bad(409, 'Non ci sono passi da fare.');
     if (one.inviato) throw new Bad(409, 'Il prossimo passo è già in Yuvomi.');
-    await addTask(one.prossimo.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, '$1').slice(0, 200), 'Idea: ' + one.titolo + ' (Squadra)'); fresh();
+    await addTask(one.prossimo.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, '$1').slice(0, 200), 'Progetto: ' + one.titolo + ' (Squadra)'); fresh();
     lines[n] = lines[n].replace(STEP, (_, a, x, c, d, e) => a + x + c + d + SENT + e); t = lines.join('\n');
     if (one.stato !== 'iniziata') t = setState(t, 'iniziata');
-  } else if (['iniziata', 'archiviata', ''].includes(b.stato)) t = setState(old, b.stato);
+  } else if (b.stato === '' || STATES.includes(b.stato)) { t = setState(old, b.stato); if (b.stato) decided(old); }
   else throw new Bad(400, 'Richiesta non valida.');
   // The same idea can belong to two assistants: the copies stay equal.
   for (const a of fs.readdirSync(ROOT).filter(isAgent)) { const q = path.join(ideaDir(a), one.nome); if (fs.existsSync(q) && read(q) === old) fs.writeFileSync(q, t); }
   return { ok: true };
+}
+// The same text can also wait among the materials: deciding here is enough.
+function decided(t) {
+  const f = 't' + sha(plain(t));
+  for (const a of fs.readdirSync(ROOT).filter(isAgent)) { const l = materials(a).filter(m => m.stato === 'nuovo' && m.tipo === 'testo' && printOf(path.join(ROOT, a, 'materiali', ...m.nome.split('/'))) === f).map(m => m.nome); if (l.length) mark(a, l, 'deciso'); }
 }
 function setState(t, s) {
   t = t.replace(STATE, ''); if (!s) return t;
@@ -945,7 +1033,11 @@ const server = http.createServer(async (req, res) => {
       return send({ ok: true });
     }
     if (!logged(req)) throw new Bad(401, 'Devi entrare.');
-    if (u.pathname === '/api/squadra') { const l = inboxFiles(); return send({ nome: E.SQUADRA_NOME?.trim().split(/\s+/)[0], assistenti: agents(), log: activity(), claude: aiReady('claude'), pausa: Date.now() < pause.fino ? new Date(pause.fino).toISOString() : undefined, trascrizione: !!WHISPER, inbox: { tutti: l.length, scegli: l.filter(f => f.stato === 'da scegliere').length } }); }
+    if (u.pathname === '/api/squadra') { const l = inboxFiles(), team = agents(), pr = board(), slim = ({ testo, ...x }) => x, n = f => pr.filter(x => x.fase === f).length; return send({ nome: E.SQUADRA_NOME?.trim().split(/\s+/)[0], assistenti: team.map(({ attesa, ...a }) => a),
+      progetti: { corso: pr.filter(x => x.fase === 'corso').map(slim), decidere: n('decidere'), avanti: n('avanti') }, uso: useNow([...team.flatMap(a => a.attesa), ...l.filter(f => !f.doppione && f.tipo !== 'altro').map(f => f.tipo)]), log: activity(), claude: aiReady('claude'), pausa: Date.now() < pause.fino ? new Date(pause.fino).toISOString() : undefined, trascrizione: !!WHISPER, inbox: { tutti: l.length, scegli: l.filter(f => f.stato === 'da scegliere').length } }); }
+
+    if (u.pathname === '/api/uso' && req.method === 'POST') { if (!aiReady('claude')) throw new Bad(409, 'Claude non è collegato.'); return send(await askUse()); }
+    if (u.pathname === '/api/progetti') return send({ progetti: board(), assistenti: agents().map(a => ({ id: a.id, nome: a.nome })), yuvomi: linked(LINKS.yuvomi) });
 
     if (seg[1] === 'ai') {
       const l = aiConf().locale;
@@ -1029,6 +1121,8 @@ const server = http.createServer(async (req, res) => {
         if (j.stato === 'in corso' || j.stato === 'in coda') throw new Bad(409, 'Sta ancora lavorando.');
         j.messaggi.push({ da: 'tu', testo: t, ora: now() }); j.applica = false; j.stato = 'in coda'; put(j); kick();
       } else if (a === 'approva') {
+        const b = j.scheda ? await body(req) : {};
+        if (j.scheda && j.stato === 'da approvare') { if (!['iniziata', 'rimandata'].includes(b.stato)) throw new Bad(400, 'Scegli cosa farne.'); saveCard(j, b.stato); return send(view(j)); }
         if (j.stato !== 'da approvare') throw new Bad(409, 'Non c\'è una proposta da approvare.');
         j.messaggi.push({ da: 'tu', testo: 'Approvato: applica la proposta.', ora: now() }); j.applica = true; j.stato = 'in coda'; put(j); kick();
       } else if (a === 'scarta') {
@@ -1041,7 +1135,7 @@ const server = http.createServer(async (req, res) => {
       const id = seg[2], home = path.join(ROOT, id), what = seg[3], stato = path.join(home, 'stato.md');
       if (!what && req.method === 'GET') {
         const t = read(stato), ris = []; try { for (const e of fs.readdirSync(path.join(home, 'risultati'), { withFileTypes: true })) if (e.isFile() && !e.name.startsWith('.')) ris.push({ nome: e.name, data: fs.statSync(path.join(home, 'risultati', e.name)).mtime.toISOString() }); } catch { /* empty */ }
-        return send({ ai: { ...aiOf(id), pronte: Object.keys(AI).filter(aiReady) }, lavori: ofAgent(id).slice(0, 60).map(view), materiali: materials(id).map(({ key, ...m }) => m), risultati: ris.sort((a, b) => b.data.localeCompare(a.data)), stato: t, versione: sha(t), idee: ideas(id), yuvomi: linked(LINKS.yuvomi) });
+        return send({ ai: { ...aiOf(id), pronte: Object.keys(AI).filter(aiReady) }, lavori: ofAgent(id).slice(0, 60).map(view), materiali: materials(id).map(({ key, ...m }) => m), risultati: ris.sort((a, b) => b.data.localeCompare(a.data)), stato: t, versione: sha(t), idee: [...cards(id), ...ideas(id)], yuvomi: linked(LINKS.yuvomi) });
       }
       if (what === 'idea' && req.method === 'POST') return send(await changeIdea(id, await body(req)));
       if (what === 'lavori' && req.method === 'POST') {
