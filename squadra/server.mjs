@@ -364,7 +364,7 @@ const DONE = ['studiato', 'applicato', 'scartato', 'non serve', 'deciso'];
 // ---------- copies ----------
 // A material that the assistant already has, among its documents or materials, is never studied on its own.
 // It stays in sight: having a file does not mean that the user has decided what to do with it.
-const plain = t => t.normalize('NFC').toLowerCase().replace(/\[torna all'indice\]\([^)]*\)/g, '').replace(/^\*\*stato:\*\* .*$/m, '').replace(/^(\s*[-*] )\[[ x]\]/gm, '$1').replace(/ · in yuvomi/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const plain = t => t.normalize('NFC').toLowerCase().replace(/\[torna all'indice\]\([^)]*\)/g, '').replace(/^\*\*stato:\*\* .*$/m, '').replace(/^(\s*[-*] )\[[ x]\]/gm, '$1').replace(/ · in yuvomi( \(#\d+\))?/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const prints = new Map();
 // Texts are compared without spaces and punctuation, other files by size and by their two ends.
 function printOf(p) {
@@ -556,12 +556,13 @@ async function readPage(u, at) {
 }
 
 // ---------- assistants ----------
+const nameOf = id => id[0].toUpperCase() + id.slice(1).replace(/-/g, ' ');
 function agents() {
   const order = ['coordinatore', 'sistemista', 'casa', 'salute', 'commercialista', 'finanze', 'avvocato', 'carriera', 'insegnante', 'consigliere'];
   const at = id => (order.indexOf(id) + 1 || 99);
   return fs.readdirSync(ROOT).filter(isAgent).sort((a, b) => at(a) - at(b) || a.localeCompare(b)).map(id => {
     const md = read(path.join(ROOT, id, 'CLAUDE.md')), js = ofAgent(id), m = materials(id);
-    return { id, ai: aiOf(id).ai, nome: id[0].toUpperCase() + id.slice(1).replace(/-/g, ' '), ruolo: (/## Il tuo incarico\s+([^\n]+)/.exec(md)?.[1] || '').replace(/\*\*/g, ''),
+    return { id, ai: aiOf(id).ai, nome: nameOf(id), ruolo: (/## Il tuo incarico\s+([^\n]+)/.exec(md)?.[1] || '').replace(/\*\*/g, ''),
       alLavoro: js.some(j => j.stato === 'in corso'), attivita: js.find(j => j.stato === 'in corso')?.attivita, coda: js.filter(j => j.stato === 'in coda').length,
       daApprovare: js.filter(j => j.stato === 'da approvare').length, errori: js.filter(j => j.stato === 'errore').length, nuovi: m.filter(x => x.stato === 'nuovo').length,
       attesa: aiOf(id).ai === 'claude' ? m.filter(x => (x.stato === 'nuovo' && !x.di || x.stato === 'in coda') && x.tipo !== 'altro').map(x => x.tipo) : [] };
@@ -818,7 +819,10 @@ function resumeVideos() {
 
 // ---------- ideas ----------
 // One Markdown file each, in documenti/idee. The boxes and the state are kept in the file, so the assistants see them too.
-const STEP = /^(\s*[-*] \[)([ xX])(\] )(.*?)(\r?)$/, STATES = ['iniziata', 'rimandata', 'finita', 'archiviata'], STATE = /^\*\*Stato:\*\* (iniziata|rimandata|finita|archiviata)\b.*\r?\n(\r?\n)?/m, SENT = ' · in Yuvomi';
+const STEP = /^(\s*[-*] \[)([ xX])(\] )(.*?)(\r?)$/, STATES = ['iniziata', 'rimandata', 'finita', 'archiviata'], STATE = /^\*\*Stato:\*\* (iniziata|rimandata|finita|archiviata)\b.*\r?\n(\r?\n)?/m, SENT = / · in Yuvomi(?: \(#(\d+)\))?$/;
+const clean = s => s.replace(SENT, '');
+// The steps as the page shows them. The date always comes from Yuvomi, so changing it there is enough.
+const stepInfo = (riga, s) => { const m = SENT.exec(s), x = m && agenda.compiti.find(c => c.id === Number(m[1])); return { riga, testo: clean(s), ...(m ? { yuvomi: true, scade: x?.due_date || undefined } : {}) }; };
 const ideaDir = id => path.join(ROOT, id, 'documenti', 'idee');
 // The first open box under "Passi", or the first one anywhere.
 function nextStep(lines) {
@@ -829,8 +833,8 @@ function nextStep(lines) {
 function describe(t) {
   const lines = t.split('\n'), s = lines.map((x, riga) => ({ riga, m: STEP.exec(x) })).filter(x => x.m), n = nextStep(lines), stato = STATE.exec(t)?.[1] || '', fatti = s.filter(x => x.m[2] !== ' ').length;
   const from = lines.findIndex(l => /^## Passi\s*$/.test(l)), open = s.filter(x => x.m[2] === ' ');
-  return { titolo: /^# (.+?)\s*$/m.exec(t)?.[1] || '', testo: t, versione: sha(t), stato, passi: s.length, fatti, prossimo: n < 0 ? '' : STEP.exec(lines[n])[4].replace(SENT, ''), inviato: n >= 0 && lines[n].includes(SENT),
-    aperti: [...open.filter(x => x.riga > from), ...open.filter(x => x.riga <= from)].slice(0, 4).map(x => ({ riga: x.riga, testo: x.m[4].replace(SENT, '') })),
+  return { titolo: /^# (.+?)\s*$/m.exec(t)?.[1] || '', testo: t, versione: sha(t), stato, passi: s.length, fatti, prossimo: n < 0 ? '' : clean(STEP.exec(lines[n])[4]), elenco: s.map(x => ({ ...stepInfo(x.riga, x.m[4]), fatto: x.m[2] !== ' ' })),
+    aperti: [...open.filter(x => x.riga > from), ...open.filter(x => x.riga <= from)].slice(0, 4).map(x => stepInfo(x.riga, x.m[4])),
     fase: stato === 'archiviata' ? 'no' : stato === 'finita' || (s.length && fatti === s.length) ? 'finito' : stato === 'iniziata' ? 'corso' : stato === 'rimandata' ? 'avanti' : 'decidere' };
 }
 function ideas(id) {
@@ -857,30 +861,74 @@ function board() {
   for (const id of fs.readdirSync(ROOT).filter(isAgent)) for (const x of [...cards(id), ...ideas(id)]) { const k = x.nome + x.versione, o = seen.get(k); if (o) (o.anche ??= []).push(id); else { seen.set(k, x); out.push(x); } }
   return out;
 }
-async function addTask(title, description) {
+// ---------- Yuvomi ----------
+// Used here by the app itself, without AI: the day on the overview, and the steps that are also tasks there.
+async function yuvomi(name, args = {}) {
   const l = LINKS.yuvomi; if (!linked(l)) throw new Bad(409, 'Yuvomi non è collegato.');
   const r = await fetch(l.url.trim(), { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15e3), headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...bearer(l) },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'create_task', arguments: { title, description, idempotency_key: 'squadra-' + sha(title + '|' + description).slice(0, 40) } } }) }).catch(() => { throw new Bad(502, 'Yuvomi non risponde.'); });
-  const o = await r.json().catch(() => null);
-  if (!r.ok || !o?.result || o.error || o.result.isError) throw new Bad(502, 'Yuvomi non ha aggiunto l\'attività.');
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }).catch(() => { throw new Bad(502, 'Yuvomi non risponde.'); });
+  const o = await r.json().catch(() => null), text = o?.result?.content?.[0]?.text || '';
+  if (!r.ok || !o?.result || o.error || o.result.isError) throw Object.assign(new Bad(502, 'Yuvomi ha rifiutato la richiesta.'), { sparita: /not.found/i.test(text) });
+  try { return JSON.parse(text); } catch { return null; }
 }
+const taskCall = (operation_key, id, payload) => yuvomi('call_api_operation', { operation_key, path_params: { id }, ...(payload ? { payload } : {}) });
+let agenda = { compiti: [], eventi: [] };
+async function readAgenda() {
+  if (!linked(LINKS.yuvomi)) return;
+  try {
+    const [a, b, e] = await Promise.all([yuvomi('list_tasks', { status: 'open', include_future: true }), yuvomi('list_tasks', { status: 'in_progress', include_future: true }), yuvomi('list_upcoming_events', { limit: 40 })]);
+    if (![a, b, e].every(Array.isArray)) throw new Bad(502, 'Risposta di Yuvomi non leggibile.');
+    agenda = { ora: now(), compiti: [...a, ...b], eventi: e };
+  } catch (x) { agenda = { ...agenda, errore: x instanceof Bad ? x.message : 'Yuvomi non risponde.' }; return; }
+  await followTasks();
+}
+// A task finished in Yuvomi ticks its step here. One deleted there leaves a normal step.
+async function followTasks() {
+  const open = new Set(agenda.compiti.map(c => c.id));
+  for (const i of board()) if (!i.lavoro) for (const line of i.testo.split('\n')) {
+    const s = STEP.exec(line), id = s?.[2] === ' ' && Number(SENT.exec(s[4])?.[1]); if (!id || open.has(id)) continue;
+    let x; try { x = (await taskCall('get_tasks_by_id', id))?.data; } catch (e) { if (!e.sparita) continue; }
+    if (x && x.status !== 'done' && !x.archived_at) continue;
+    const old = read(path.join(ideaDir(i.agente), i.nome)), l = old.split('\n'), n = l.indexOf(line); if (n < 0) continue;
+    l[n] = line.replace(STEP, (_, a, b, c, d, e) => x?.status === 'done' ? a + 'x' + c + d + e : a + b + c + clean(d) + e); writeIdea(i.nome, old, l.join('\n'));
+  }
+}
+let reading = null; const refreshAgenda = () => reading ??= readAgenda().catch(e => console.error('Yuvomi:', e.message)).finally(() => { reading = null; });
+setInterval(refreshAgenda, 60e3).unref();
+const local = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+// Today and the next six days. What is late counts as today.
+function week() {
+  if (!linked(LINKS.yuvomi)) return undefined;
+  const d = new Date(), today = local(d), last = local(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6)), out = [];
+  for (const e of agenda.eventi) { const s = String(e.start_datetime || ''), timed = !e.all_day && s.length > 10, at = timed ? new Date(s) : null; if (timed && isNaN(at)) continue; const day = timed ? local(at) : s.slice(0, 10); out.push({ tipo: 'evento', titolo: String(e.title), giorno: day < today ? today : day, ora: timed && day >= today ? at.toTimeString().slice(0, 5) : '', dove: String(e.location || '').split('\n')[0] }); }
+  for (const c of agenda.compiti) if (c.due_date) out.push({ tipo: 'attività', titolo: String(c.title), giorno: c.due_date < today ? today : c.due_date, ora: c.due_date < today ? '' : c.due_time || '', tardi: c.due_date < today ? c.due_date : undefined });
+  return { oggi: today, errore: agenda.errore, letto: !!agenda.ora, senzaData: agenda.compiti.filter(c => !c.due_date).length, righe: out.filter(x => x.giorno <= last).sort((a, b) => a.giorno.localeCompare(b.giorno) || a.ora.localeCompare(b.ora) || a.titolo.localeCompare(b.titolo, 'it')).slice(0, 30) };
+}
+// The same project can belong to two assistants: the copies stay equal.
+function writeIdea(name, old, t) { for (const a of fs.readdirSync(ROOT).filter(isAgent)) { const q = path.join(ideaDir(a), name); if (fs.existsSync(q) && read(q) === old) fs.writeFileSync(q, t); } }
 async function changeIdea(id, b) {
   const one = ideas(id).find(i => i.nome === b.nome); if (!one) throw new Bad(404, 'Idea inesistente.');
   const p = path.join(ideaDir(id), one.nome), old = one.testo, lines = old.split('\n'); let t;
   const fresh = () => { if (sha(read(p)) !== b.versione) throw new Bad(409, 'L\'idea è cambiata nel frattempo. Riprova.'); }; fresh();
-  if (Number.isInteger(b.riga)) {
-    if (!STEP.test(lines[b.riga] || '')) throw new Bad(400, 'Passo inesistente.');
-    lines[b.riga] = lines[b.riga].replace(STEP, (_, a, x, c, d, e) => a + (b.fatto ? 'x' : ' ') + c + d + e); t = lines.join('\n');
-  } else if (b.yuvomi) {
-    const n = nextStep(lines); if (n < 0) throw new Bad(409, 'Non ci sono passi da fare.');
-    if (one.inviato) throw new Bad(409, 'Il prossimo passo è già in Yuvomi.');
-    await addTask(one.prossimo.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, '$1').slice(0, 200), 'Progetto: ' + one.titolo + ' (Squadra)'); fresh();
-    lines[n] = lines[n].replace(STEP, (_, a, x, c, d, e) => a + x + c + d + SENT + e); t = lines.join('\n');
+  if (b.yuvomi) {
+    const n = Number.isInteger(b.riga) ? b.riga : nextStep(lines), s = STEP.exec(lines[n] || ''); if (!s || s[2] !== ' ') throw new Bad(409, 'Non c\'è un passo da fare.');
+    if (SENT.test(s[4])) throw new Bad(409, 'Questo passo è già in Yuvomi.');
+    if (b.data && (!/^\d{4}-\d{2}-\d{2}$/.test(b.data) || isNaN(new Date(b.data)))) throw new Bad(400, 'Data non valida.');
+    const title = s[4].replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, '$1').slice(0, 200), description = 'Progetto: ' + one.titolo + ' (Squadra)';
+    const x = await yuvomi('create_task', { title, description, ...(b.data ? { due_date: b.data } : {}), idempotency_key: 'squadra-' + sha([title, description, b.data, b.versione, n].join('|')).slice(0, 40) }); fresh();
+    if (x?.id) agenda.compiti = [...agenda.compiti.filter(c => c.id !== x.id), x];
+    lines[n] = lines[n].replace(STEP, (_, a, x1, c, d, e) => a + x1 + c + d + ' · in Yuvomi' + (Number.isInteger(x?.id) ? ' (#' + x.id + ')' : '') + e); t = lines.join('\n');
     if (one.stato !== 'iniziata') t = setState(t, 'iniziata');
+  } else if (Number.isInteger(b.riga)) {
+    const s = STEP.exec(lines[b.riga] || ''); if (!s) throw new Bad(400, 'Passo inesistente.');
+    // First there, then here: if Yuvomi does not answer, nothing changes and the two stay equal.
+    const task = Number(SENT.exec(s[4])?.[1]); let gone = false;
+    if (task && linked(LINKS.yuvomi)) try { await taskCall('patch_tasks_by_id_status', task, { status: b.fatto ? 'done' : 'open' }); } catch (e) { if (!e.sparita) throw e; gone = true; }
+    fresh(); if (task && b.fatto) agenda.compiti = agenda.compiti.filter(c => c.id !== task); else if (task) refreshAgenda();
+    lines[b.riga] = lines[b.riga].replace(STEP, (_, a, x, c, d, e) => a + (b.fatto ? 'x' : ' ') + c + (gone ? clean(d) : d) + e); t = lines.join('\n');
   } else if (b.stato === '' || STATES.includes(b.stato)) { t = setState(old, b.stato); if (b.stato) decided(old); }
   else throw new Bad(400, 'Richiesta non valida.');
-  // The same idea can belong to two assistants: the copies stay equal.
-  for (const a of fs.readdirSync(ROOT).filter(isAgent)) { const q = path.join(ideaDir(a), one.nome); if (fs.existsSync(q) && read(q) === old) fs.writeFileSync(q, t); }
+  writeIdea(one.nome, old, t);
   return { ok: true };
 }
 // The same text can also wait among the materials: deciding here is enough.
@@ -973,6 +1021,24 @@ async function telegram() {
   } catch (e) { tgError = e.message; await new Promise(r => setTimeout(r, 30e3)); }
 }
 
+// ---------- notices ----------
+// One message when something new waits for the user. Only names and numbers: titles stay at home.
+const waiting = () => [...[...jobs.values()].filter(j => j.stato === 'da approvare' || j.stato === 'errore').map(j => ({ k: j.id + '|' + j.stato + '|' + j.aggiornato, chi: nameOf(j.agente), cosa: j.stato === 'errore' ? 'errore' : j.scheda ? 'progetto' : 'proposta' })),
+  ...inboxFiles().filter(f => f.stato === 'da scegliere').map(f => ({ k: 'inbox|' + f.nome, chi: 'Inbox', cosa: 'file' }))];
+const WORDS = { progetto: ['progetto da decidere', 'progetti da decidere'], proposta: ['proposta da approvare', 'proposte da approvare'], errore: ['errore', 'errori'], file: ['file da assegnare', 'file da assegnare'] };
+let since = 0, telling = false;
+async function notify() {
+  if (!tg.id || telling) return; const l = waiting(), keys = l.map(x => x.k), keep = () => { tg.detti = keys; save(TG_FILE, JSON.stringify(tg)); };
+  if (!tg.detti || tg.avvisi === false) { if (JSON.stringify(tg.detti) !== JSON.stringify(keys)) keep(); return; } // what was already there is not news
+  const fresh = l.filter(x => !tg.detti.includes(x.k)); if (!fresh.length) { since = 0; if (keys.length !== tg.detti.length) keep(); return; }
+  // While the team works, more may come: wait for the end of the queue, but not more than twenty minutes.
+  since ||= Date.now(); if ([...jobs.values()].some(live) && Date.now() - since < 20 * 60e3) return;
+  const by = new Map(); for (const x of fresh) { const m = by.get(x.chi) || {}; m[x.cosa] = (m[x.cosa] || 0) + 1; by.set(x.chi, m); }
+  const text = 'Squadra: tocca a te\n' + [...by].map(([chi, m]) => '• ' + chi + ': ' + Object.entries(m).map(([c, n]) => n + ' ' + WORDS[c][n === 1 ? 0 : 1]).join(', ')).join('\n'), h = new Date().getHours();
+  telling = true; try { await tgCall('sendMessage', { chat_id: tg.id, text, disable_notification: h >= 22 || h < 7 }); since = 0; keep(); } catch (e) { console.error('Avviso:', e.message); } finally { telling = false; }
+}
+if (TG) setInterval(() => notify().catch(e => console.error('Avviso:', e.message)), 20e3).unref();
+
 // ---------- http ----------
 const keyFile = path.join(DATA, 'chiave-sessioni');
 if (!fs.existsSync(keyFile)) save(keyFile, crypto.randomBytes(32).toString('hex'));
@@ -1033,8 +1099,8 @@ const server = http.createServer(async (req, res) => {
       return send({ ok: true });
     }
     if (!logged(req)) throw new Bad(401, 'Devi entrare.');
-    if (u.pathname === '/api/squadra') { const l = inboxFiles(), team = agents(), pr = board(), slim = ({ testo, ...x }) => x, n = f => pr.filter(x => x.fase === f).length; return send({ nome: E.SQUADRA_NOME?.trim().split(/\s+/)[0], assistenti: team.map(({ attesa, ...a }) => a),
-      progetti: { corso: pr.filter(x => x.fase === 'corso').map(slim), decidere: n('decidere'), avanti: n('avanti') }, uso: useNow([...team.flatMap(a => a.attesa), ...l.filter(f => !f.doppione && f.tipo !== 'altro').map(f => f.tipo)]), log: activity(), claude: aiReady('claude'), pausa: Date.now() < pause.fino ? new Date(pause.fino).toISOString() : undefined, trascrizione: !!WHISPER, inbox: { tutti: l.length, scegli: l.filter(f => f.stato === 'da scegliere').length } }); }
+    if (u.pathname === '/api/squadra') { const l = inboxFiles(), team = agents(), pr = board(), slim = ({ testo, elenco, ...x }) => x, n = f => pr.filter(x => x.fase === f).length; return send({ nome: E.SQUADRA_NOME?.trim().split(/\s+/)[0], assistenti: team.map(({ attesa, ...a }) => a),
+      progetti: { corso: pr.filter(x => x.fase === 'corso').map(slim), decidere: n('decidere'), avanti: n('avanti') }, agenda: week(), yuvomi: linked(LINKS.yuvomi), uso: useNow([...team.flatMap(a => a.attesa), ...l.filter(f => !f.doppione && f.tipo !== 'altro').map(f => f.tipo)]), log: activity(), claude: aiReady('claude'), pausa: Date.now() < pause.fino ? new Date(pause.fino).toISOString() : undefined, trascrizione: !!WHISPER, inbox: { tutti: l.length, scegli: l.filter(f => f.stato === 'da scegliere').length } }); }
 
     if (u.pathname === '/api/uso' && req.method === 'POST') { if (!aiReady('claude')) throw new Bad(409, 'Claude non è collegato.'); return send(await askUse()); }
     if (u.pathname === '/api/progetti') return send({ progetti: board(), assistenti: agents().map(a => ({ id: a.id, nome: a.nome })), yuvomi: linked(LINKS.yuvomi) });
@@ -1070,12 +1136,13 @@ const server = http.createServer(async (req, res) => {
     if (seg[1] === 'inbox') {
       const a = seg[2], find = n => { const f = inboxFiles().find(f => f.nome === n); if (!f) throw new Bad(404, 'Il file non è più nell\'inbox.'); return f; };
       if (!a && req.method === 'GET') return send({ file: inboxFiles().map(({ key, ...f }) => f), ogni: INBOX_EVERY / 60e3, assistenti: agents().map(x => ({ id: x.id, nome: x.nome })),
-        telegram: !TG ? null : { bot: tgName, errore: tgError || undefined, collegato: !!tg.id, link: tgName && tg.codice ? 'https://t.me/' + tgName + '?start=' + tg.codice : undefined } });
+        telegram: !TG ? null : { bot: tgName, errore: tgError || undefined, collegato: !!tg.id, avvisi: tg.avvisi !== false, link: tgName && tg.codice ? 'https://t.me/' + tgName + '?start=' + tg.codice : undefined } });
       if (!a && req.method === 'PUT') {
         if (Number(req.headers['content-length']) > MAX_UPLOAD) throw new Bad(413, 'File oltre 4 GB.');
         return send({ nome: await receive(req, INBOX, u.searchParams.get('nome')) });
       }
       if (a === 'nota' && req.method === 'POST') return send({ nome: await saveNote(INBOX, str((await body(req, 2e6)).testo, 'Testo', 1e6), true) });
+      if (a === 'avvisi' && req.method === 'POST') { const on = (await body(req)).attivi; if (typeof on !== 'boolean' || !tg.id) throw new Bad(400, 'Telegram non è collegato.'); tg.avvisi = on; save(TG_FILE, JSON.stringify(tg)); return send({ ok: true }); }
       if (a === 'smista' && req.method === 'POST') return send({ avviati: sortInbox(true) });
       if (a === 'sposta' && req.method === 'POST') {
         const b = await body(req), f = find(b.nome);
@@ -1180,5 +1247,5 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.requestTimeout = 0; // large videos from a phone can take long
-server.listen(Number(E.PORT || 8080), () => { console.log('Squadra pronta sulla porta', E.PORT || 8080, '-', agents().length, 'assistenti'); kick(); resumeVideos(); if (TG) telegram(); });
+server.listen(Number(E.PORT || 8080), () => { console.log('Squadra pronta sulla porta', E.PORT || 8080, '-', agents().length, 'assistenti'); kick(); resumeVideos(); refreshAgenda(); if (TG) telegram(); });
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { running?.stop?.(); server.close(); setTimeout(() => process.exit(0), 9000).unref(); });

@@ -115,13 +115,19 @@ button.piccolo { min-height: 32px; padding: 3px 12px; font-size: .8125rem; }
 .metro { display: flex; gap: 2px; height: 10px; margin-top: 5px; border-radius: 999px; background: var(--well); overflow: hidden; }
 .metro .usato { background: var(--main); min-width: 2px; } .metro .poi { min-width: 4px; background: repeating-linear-gradient(135deg, var(--main) 0 2px, transparent 2px 5px); }
 
+/* The day, from Yuvomi */
+.alto > div { min-width: 0; } .alto.solo { grid-template-columns: minmax(0, 1fr); }
+.agenda { align-self: start; } .agenda ul { list-style: none; margin: 0; padding: 0; } .agenda li { display: flex; gap: 12px; padding: 7px 0; } .agenda li + li { border-top: 1px solid var(--thin); }
+.agenda .quando { flex: 0 0 58px; font-size: .875rem; font-weight: 600; color: var(--f-time); display: flex; flex-direction: column; } .agenda .cosa { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; } .agenda .cosa .soft { font-size: .8125rem; }
+.agenda h3 { font-size: .8125rem; font-weight: 600; color: var(--soft); margin: 12px 0 2px; } .agenda > p { margin: 8px 0 0; }
+
 /* Open projects */
-.griglia.larga { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); margin-bottom: 20px; }
+.griglia.larga { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); align-items: start; }
 .aperto { margin: 0; padding: 10px 16px 12px; } .aperto > p { margin: 4px 0 0; }
 .aperto .capo { width: calc(100% + 16px); margin: 0 -8px 4px; padding: 6px 8px; border: 0; border-radius: 12px; color: inherit; text-align: left; font-weight: 400; gap: 11px; } .aperto .capo:hover { background: var(--well); }
 .aperto .cosa { flex: 1; min-width: 0; display: flex; flex-direction: column; } .aperto strong { font-weight: 600; overflow-wrap: anywhere; } .aperto .ico { width: 34px; height: 34px; } .aperto .ico svg { width: 18px; height: 18px; }
 .aperto .passo { font-size: .9375rem; }
-.vuoto { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin-bottom: 20px; } .vuoto .soft { flex: 1; min-width: 200px; }
+.vuoto { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin: 0; } .vuoto .soft { flex: 1; min-width: 200px; }
 .progetto .ico { width: 34px; height: 34px; } .progetto .ico svg { width: 18px; height: 18px; }
 .approva.scheda { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); } .approva.scheda h3 { margin: 0 0 8px; font-size: 1.0625rem; } .approva.scheda p { font-weight: 400; margin: 0 0 8px; } .approva.scheda button:not(.pieno) { color: var(--main); border-color: var(--strong); }
 
@@ -180,8 +186,11 @@ main > .schede { max-width: 1240px; width: 100%; background: none; padding: 0; }
 .riga.sopra-lista { margin: 0 0 8px; }
 
 /* Group title above a list */
-.passo { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; cursor: pointer; } .passo input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--main); }
-.passo.fatto span { color: var(--soft); text-decoration: line-through; } .passo span { min-width: 0; overflow-wrap: anywhere; }
+.passo, .passo > label { display: flex; gap: 10px; align-items: flex-start; } .passo { padding: 7px 0; } .passo > label { flex: 1; min-width: 0; } .passo label, label.passo { cursor: pointer; } .passo > .segno { flex: none; }
+button.mini-tondo { width: 32px; min-height: 32px; height: 32px; margin: -4px 0; border-color: transparent; color: var(--soft); flex: none; } button.mini-tondo:hover { color: var(--main); } .mini-tondo svg { width: 18px; height: 18px; }
+@media (pointer: coarse) { button.mini-tondo { width: 44px; height: 44px; min-height: 44px; margin: -10px -8px -10px 0; } }
+label.data { display: grid; gap: 6px; margin-bottom: 10px; } input[type=date] { border: 1px solid var(--ctl); background: var(--card); border-radius: 12px; padding: 9px 12px; min-height: 44px; width: 100%; } .passo input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--main); }
+.passo.fatto label span { color: var(--soft); text-decoration: line-through; } .passo span { min-width: 0; overflow-wrap: anywhere; }
 @media (pointer: coarse) { .passo { min-height: 44px; } }
 .gruppo { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 6px 4px 6px; }
 .gruppo h2 { margin: 0; font-size: .8125rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--soft); }
@@ -253,6 +262,7 @@ dialog .sopra-titolo { padding: 12px 10px 4px; }
 
 @media (max-width: 1180px) {
   .piano, .alto { grid-template-columns: minmax(0, 1fr); }
+  .agenda { order: -1; }
   .log { contain: none; min-height: 0; order: -1; margin-bottom: 20px; }
   .log:not(.tutto) li:nth-child(n+4) { display: none; }
   .log .altro { display: block; width: 100%; border: 0; }

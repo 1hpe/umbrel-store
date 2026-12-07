@@ -103,12 +103,13 @@ const ICONS = {
   dark: '<path d="M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z"/>',
   _guida: '<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.600 2.200c-.8.4-1.100.9-1.100 1.800M12 16.800h.01"/>',
   _progetti: '<path d="M4 6.500 5.500 8 8.500 5M4 12.500 5.500 14l3-3M4 18.500 5.500 20l3-3M12 6.500h8M12 12.500h8M12 18.500h8"/>',
+  _agenda: '<rect x="3.500" y="5" width="17" height="15.500" rx="2"/><path d="M3.500 10h17M8 3v4M16 3v4"/>',
   _inbox: '<path d="M3 13 6 5h12l3 8v6H3zM3 13h5.500a3.500 3.500 0 0 0 7 0H21"/>',
 };
 const svg = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
 const icon = id => Object.hasOwn(ICONS, id) ? h('span', { className: 'ico', html: svg(ICONS[id]) }) : h('span', { className: 'ico' }, id[0].toUpperCase());
 const draw1 = (id, cls) => { const t = h('template', { html: svg(ICONS[id]) }).content.firstChild; if (cls) t.setAttribute('class', cls); return t; };
-const HUES = { coordinatore: 'overview', sistemista: 'info', consigliere: 'neutral', casa: 'kitchen', salute: 'health', insegnante: 'time', cinema: 'people', hobby: 'amber', commercialista: 'money', finanze: 'work', avvocato: 'records', carriera: 'amber', _inbox: 'overview', _progetti: 'work', _home: 'overview', _ai: 'info', _cestino: 'neutral', _mano: 'amber', _guida: 'work', _bene: 'work', _ora: 'time', _team: 'overview' };
+const HUES = { coordinatore: 'overview', sistemista: 'info', consigliere: 'neutral', casa: 'kitchen', salute: 'health', insegnante: 'time', cinema: 'people', hobby: 'amber', commercialista: 'money', finanze: 'work', avvocato: 'records', carriera: 'amber', _inbox: 'overview', _progetti: 'work', _agenda: 'time', _home: 'overview', _ai: 'info', _cestino: 'neutral', _mano: 'amber', _guida: 'work', _bene: 'work', _ora: 'time', _team: 'overview' };
 const hue = id => '--c:var(--f-' + (Object.hasOwn(HUES, id) ? HUES[id] : ['time', 'work', 'kitchen', 'money', 'people', 'health', 'records'][[...id].reduce((a, c) => a * 31 + c.charCodeAt(0) >>> 0, 7) % 7]) + ')';
 const seal = id => { const i = icon(id); i.style.cssText = hue(id); return i; };
 const heading = (id, t, ...more) => h('div', { className: 'testata' }, seal(id), h('h1', {}, t), more);
@@ -168,6 +169,8 @@ const GUIDE = [
   ['Approvare', 'Dopo lo studio può arrivare una proposta. Si applica solo se premi «Approva». Puoi anche chiedere una modifica o scartarla.'],
   ['Ritrovare le cose', 'In ogni assistente: «Progetti» ha i suoi, «Risultati» i file preparati, «Quaderno» quello che si ricorda.'],
   ['Uso di Claude', 'La parte piena è quanto hai già usato. Quella a righe è la stima dopo lo studio di ciò che aspetta nell\'Inbox e nei materiali.'],
+  ['Passi in Yuvomi', 'Il calendario accanto a un passo lo mette in Yuvomi, con una data se vuoi. Lo spunti una volta sola, qui o lì.'],
+  ['Avvisi', 'Il bot Telegram ti scrive quando c\'è qualcosa da decidere o un errore. Si spengono in fondo alla pagina Inbox.'],
   ['Servizi collegati', 'Coordinatore, Casa e Salute leggono Yuvomi e ci aggiungono attività se lo chiedi. Il Sistemista legge i server. Lo stato è nella pagina AI.'],
   ['Eliminare', 'Premi «Seleziona», scegli le righe ed elimina. Restano nel Cestino per 30 giorni e si possono ripristinare.'],
 ];
@@ -189,28 +192,36 @@ const changeProject = (i, b, done, refresh) => act(async () => {
     if (done) say(done);
   } finally { await refresh(true); }
 });
-const step = (i, riga, text, was, refresh) => h('label', { className: 'passo' + (was ? ' fatto' : '') }, h('input', { type: 'checkbox', checked: was, disabled: !!i.lavoro, 'data-id': projectKey(i) + riga, onchange: changeProject(i, { riga, fatto: !was }, '', refresh) }), h('span', { html: md(text).replace(/^<p>|<\/p>$/g, '') }));
-function projectText(i, refresh) {
+const dayName = (d, o = { day: 'numeric', month: 'short' }) => new Date(d + 'T12:00').toLocaleDateString('it-IT', o);
+// A step can also be a task in Yuvomi: ticking it in one place is enough.
+function toYuvomi(i, s, refresh) {
+  const d = h('input', { type: 'date', 'aria-label': 'Data' });
+  sheet('Metti in Yuvomi', h('p', { className: 'soft', style: 'margin-top:0' }, s.testo), h('form', { onsubmit: act(async () => { try { await api('/api/a/' + encodeURIComponent(i.agente) + '/idea', 'POST', { nome: i.nome, versione: i.versione, yuvomi: true, riga: s.riga, data: d.value || undefined }); say('Aggiunto in Yuvomi.'); } finally { d.closest('dialog').close(); await refresh(true); } }) },
+    h('label', { className: 'data' }, 'Entro il (facoltativo)', d), h('p', { className: 'soft' }, 'La vede anche la famiglia. Se la spunti qui o in Yuvomi, si spunta in tutti e due.'), h('div', { className: 'riga' }, h('span', { className: 'spazio' }), h('button', { className: 'pieno' }, 'Aggiungi'))));
+}
+const step = (i, s, was, yuvomi, refresh) => h('div', { className: 'passo' + (was ? ' fatto' : '') }, h('label', {}, h('input', { type: 'checkbox', checked: was, disabled: !!i.lavoro, 'data-id': projectKey(i) + s.riga, onchange: changeProject(i, { riga: s.riga, fatto: !was }, '', refresh) }), h('span', { html: md(s.testo).replace(/^<p>|<\/p>$/g, '') })),
+  !was && (s.yuvomi ? tag('', s.scade ? 'entro ' + dayName(s.scade) : 'in Yuvomi') : yuvomi && !i.lavoro && ['corso', 'decidere', 'avanti'].includes(i.fase) && h('button', { className: 'tondo mini-tondo', title: 'Metti in Yuvomi', 'aria-label': 'Metti in Yuvomi: ' + s.testo, 'data-id': 'y' + projectKey(i) + s.riga, onclick: () => toYuvomi(i, s, refresh) }, draw1('_agenda'))));
+function projectText(i, yuvomi, refresh) {
   const out = []; let buf = []; const flush = () => { if (buf.join('').trim()) out.push(h('div', { className: 'msg', html: md(buf.join('\n')) })); buf = []; };
   i.testo.replace(/\r/g, '').split('\n').forEach((x, n) => {
     const s = /^\s*[-*] \[([ xX])\] (.*)$/.exec(x); if (!s) { if (!/^(# |\*\*Stato:\*\* )/.test(x)) buf.push(x.replace(/^_(.+)_$/, '*$1*')); return; }
-    flush(); out.push(step(i, n, s[2], s[1] !== ' ', refresh));
+    flush(); out.push(step(i, i.elenco.find(x => x.riga === n) || { riga: n, testo: s[2] }, s[1] !== ' ', yuvomi, refresh));
   });
   flush(); return out;
 }
-function projectButtons(i, yuvomi, refresh) {
+function projectButtons(i, refresh) {
   const go = (stato, label, msg, full) => h('button', { className: full ? 'pieno' : '', onclick: changeProject(i, { stato }, msg, refresh) }, label), f = i.fase;
   const tell = h('button', { onclick: () => direct(i.titolo, nameOf(i.agente), async x => { if (i.lavoro) await api('/api/lavori/' + i.lavoro + '/rispondi', 'POST', { testo: x }); else await api('/api/a/' + encodeURIComponent(i.agente) + '/lavori', 'POST', { testo: x + '\n\nRiguarda il progetto «' + i.titolo + '»: documenti/idee/' + i.nome, modo: 'web' }); await refresh(true); }) }, 'Dai indicazioni');
   const yes = go('iniziata', 'Lo faccio', 'In corso: ' + i.titolo, true), later = go('rimandata', 'Più avanti', 'Messo in Più avanti.'), no = go('archiviata', 'No', i.lavoro ? 'Scartato.' : 'Messo tra gli scartati.');
   return h('div', { className: 'riga' }, f === 'decidere' ? [yes, later, no, tell] : f === 'avanti' ? [yes, no, tell]
-    : f === 'corso' ? [h('button', { className: 'pieno', onclick: tell.click.bind(tell) }, 'Dai indicazioni'), yuvomi && i.prossimo && (i.inviato ? h('span', { className: 'soft' }, 'Il prossimo passo è già in Yuvomi.') : h('button', { onclick: changeProject(i, { yuvomi: true }, 'Aggiunto in Yuvomi: ' + i.prossimo, refresh) }, 'Prossimo passo in Yuvomi')), go('finita', 'Finito', 'Finito: ' + i.titolo), later, no]
+    : f === 'corso' ? [h('button', { className: 'pieno', onclick: tell.click.bind(tell) }, 'Dai indicazioni'), go('finita', 'Finito', 'Finito: ' + i.titolo), later, no]
     : i.stato && [go('', 'Riprendi', 'Rimesso tra quelli da decidere.')]);
 }
 // Rows in five phases, for one assistant or for all of them.
 function projectList(l, o) {
   const row = i => h('details', { className: 'lavoro progetto', style: hue(i.agente), 'data-g': projectKey(i), open: opened.has(projectKey(i)), ontoggle: e => { e.target.open ? opened.add(projectKey(i)) : opened.delete(projectKey(i)); } },
     h('summary', {}, o.all && icon(i.agente), h('span', { className: 'nome' }, h('span', { className: 'titolo' }, i.titolo), h('span', { className: 'soft' }, [o.all && [i.agente, ...(i.anche || [])].map(nameOf).join(', '), i.fase === 'corso' && i.prossimo ? 'Prossimo: ' + i.prossimo : i.passi ? i.fatti + ' di ' + i.passi + ' passi' : 'Senza passi'].filter(Boolean).join(' · '))), i.lavoro ? tag('nuovo') : i.fase === 'corso' && i.passi > 0 && tag('', i.fatti + ' di ' + i.passi), draw1('_freccia', 'freccia')),
-    h('div', { className: 'dentro' }, i.da && h('p', { className: 'soft' }, 'Da: ' + i.da), projectText(i, o.refresh), projectButtons(i, o.yuvomi, o.refresh)));
+    h('div', { className: 'dentro' }, i.da && h('p', { className: 'soft' }, 'Da: ' + i.da), projectText(i, o.yuvomi, o.refresh), projectButtons(i, o.refresh)));
   const of = f => l.filter(i => i.fase === f), group = (t, l) => l.length > 0 && [h('div', { className: 'gruppo' }, h('h2', {}, t + ' · ' + l.length)), h('div', { className: 'lista' }, l.map(row))], ended = [...of('finito'), ...of('no')];
   return [of('corso').length ? group('In corso', of('corso')) : h('p', { className: 'soft' }, 'Nessun progetto in corso. Scegline uno o due, non di più.'), group('Da decidere', of('decidere').sort((a, b) => !!b.lavoro - !!a.lavoro)), group('Più avanti', of('avanti')),
     ended.length > 0 && [h('button', { className: 'apri', 'aria-expanded': String(showDone), onclick: () => { showDone = !showDone; o.draw(); } }, draw1('_freccia', 'freccia'), 'Finiti e scartati · ' + ended.length), showDone && h('div', { className: 'lista' }, ended.map(row))]];
@@ -256,10 +267,18 @@ function home() {
     const live = d.assistenti.filter(a => a.alLavoro).map(a => a.nome);
     return h('section', { className: 'eroe' }, h('h2', { className: 'titolo-scheda' }, seal(l.length ? '_mano' : '_bene'), l.length ? 'Tocca a te' : 'Niente ti aspetta'), l.length ? h('ul', { className: 'righe' }, l) : h('p', { className: 'soft' }, live.length ? 'Al lavoro: ' + live.join(', ') + '.' : 'La squadra è libera.'));
   };
+  // Today and the next days, from Yuvomi. Only to read.
+  const days = a => {
+    const now = a.righe.filter(x => x.giorno === a.oggi), next = a.righe.filter(x => x.giorno > a.oggi).slice(0, 5), more = a.righe.length - now.length - next.length;
+    const row = (x, day) => h('li', {}, h('span', { className: 'quando' }, day && h('span', {}, dayName(x.giorno, { weekday: 'short', day: 'numeric' })), x.ora || (!day && (x.tardi ? 'tardi' : x.tipo === 'evento' ? 'giorno' : 'oggi'))), h('span', { className: 'cosa' }, h('span', {}, x.titolo), h('span', { className: 'soft' }, x.tipo === 'evento' ? x.dove || 'appuntamento' : x.tardi ? 'attività, era per il ' + dayName(x.tardi) : 'attività')));
+    return h('section', { className: 'foglio agenda', 'aria-label': 'Oggi' }, h('h2', { className: 'titolo-scheda' }, seal('_agenda'), 'Oggi'), a.errore && h('p', { className: 'guasto' }, a.errore + (a.letto ? ' Questi sono gli ultimi dati letti.' : '')),
+      now.length ? h('ul', {}, now.map(x => row(x))) : a.letto && h('p', { className: 'soft' }, 'Niente in calendario e nessuna attività per oggi.'),
+      next.length > 0 && [h('h3', {}, 'Prossimi giorni'), h('ul', {}, next.map(x => row(x, true)))], h('p', { className: 'soft' }, ['Da Yuvomi', more > 0 && 'altri ' + more + ' in settimana', a.senzaData > 0 && (a.senzaData === 1 ? '1 attività senza data' : a.senzaData + ' attività senza data')].filter(Boolean).join(' · ')));
+  };
   // Open projects, each with its next steps.
-  const going = p => [h('div', { className: 'capitolo' }, h('h2', {}, 'Progetti in corso' + (p.corso.length ? ' · ' + p.corso.length : '')), h('a', { href: '#_progetti', className: 'soft' }, p.decidere ? p.decidere + ' da decidere' : 'Tutti i progetti')),
+  const going = (p, yuvomi) => [h('div', { className: 'capitolo' }, h('h2', {}, 'Progetti in corso' + (p.corso.length ? ' · ' + p.corso.length : '')), h('a', { href: '#_progetti', className: 'soft' }, p.decidere ? p.decidere + ' da decidere' : 'Tutti i progetti')),
     p.corso.length ? h('div', { className: 'griglia larga' }, p.corso.map(i => h('section', { className: 'foglio aperto', style: hue(i.agente), 'aria-label': i.titolo }, h('button', { className: 'capo', 'data-id': projectKey(i), onclick: () => { opened.add(projectKey(i)); goal = projectKey(i); location.hash = '_progetti'; } }, icon(i.agente), h('span', { className: 'cosa' }, h('strong', {}, i.titolo), h('span', { className: 'soft' }, nameOf(i.agente) + (i.passi ? ' · ' + i.fatti + ' di ' + i.passi : ''))), draw1('_freccia', 'freccia')),
-      i.aperti.map(x => step(i, x.riga, x.testo, false, refresh)), i.passi - i.fatti > i.aperti.length && h('p', { className: 'soft' }, 'e altri ' + (i.passi - i.fatti - i.aperti.length)), !i.passi && h('p', { className: 'soft' }, 'Senza passi: dai indicazioni per prepararli.'))))
+      i.aperti.map(x => step(i, x, false, yuvomi, refresh)), i.passi - i.fatti > i.aperti.length && h('p', { className: 'soft' }, 'e altri ' + (i.passi - i.fatti - i.aperti.length)), !i.passi && h('p', { className: 'soft' }, 'Senza passi: dai indicazioni per prepararli.'))))
       : h('div', { className: 'foglio vuoto' }, h('span', { className: 'soft' }, p.decidere ? 'Scegli uno o due progetti da portare avanti: li trovi qui, con i passi da spuntare.' : 'Nessun progetto in corso.'), p.decidere > 0 && h('button', { 'data-id': 'scegli', onclick: () => open1('_progetti') }, 'Scegli'))];
   const refresh = async () => {
     const d = await api('/api/squadra'), t = new Date(), s = JSON.stringify([d, t.toDateString(), t.getHours()]); if (route()) return;
@@ -276,7 +295,7 @@ function home() {
         target(h('button', { className: 'solo-largo', 'data-id': '_inbox', onclick: () => open1('_inbox') }, draw1('_inbox'), 'Inbox'), '/api/inbox', 'Inbox'), h('button', { className: 'pieno solo-largo', 'data-id': '_nuovo', onclick: newJob }, draw1('_piu'), 'Nuovo lavoro')),
       d.pausa && h('div', { className: 'allerta' }, 'Claude ha finito i token. Lavorano le AI di riserva, dove ci sono. Riprovo con Claude dopo le ' + when(d.pausa) + '.'),
       !d.claude && h('div', { className: 'allerta' }, 'Claude non è ancora collegato. Aggiungi CLAUDE_CODE_OAUTH_TOKEN nelle impostazioni dell\'app su Umbrel.'),
-      h('div', { className: 'alto' }, todo(d), usage(d.uso, refresh)), ...going(d.progetti), h('div', { className: 'piano' }, d.assistenti.length ? [h('div', { className: 'capitolo' }, h('h2', {}, 'Assistenti'), h('span', { className: 'soft solo-mouse' }, 'Trascina i file su un assistente: finiscono nei suoi materiali.')), h('div', { className: 'griglia' }, grouped().flatMap(g => g[1]).map(card))] : h('p', {}, 'Nessun assistente trovato nella cartella Squadra.'), log), guide()].filter(Boolean));
+      h('div', { className: 'alto' }, todo(d), usage(d.uso, refresh)), h('div', { className: 'alto' + (d.agenda ? ' con-agenda' : ' solo') }, h('div', {}, going(d.progetti, d.yuvomi)), d.agenda && days(d.agenda)), h('div', { className: 'piano' }, d.assistenti.length ? [h('div', { className: 'capitolo' }, h('h2', {}, 'Assistenti'), h('span', { className: 'soft solo-mouse' }, 'Trascina i file su un assistente: finiscono nei suoi materiali.')), h('div', { className: 'griglia' }, grouped().flatMap(g => g[1]).map(card))] : h('p', {}, 'Nessun assistente trovato nella cartella Squadra.'), log), guide()].filter(Boolean));
     const ul = box.querySelector('.log ul'); if (ul) ul.scrollTop = top0;
     if (focus) box.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   };
@@ -386,7 +405,7 @@ function inbox() {
       d.file.length ? h('ul', { className: 'file' }, d.file.map(row)) : h('p', { className: 'soft' }, 'Inbox vuota. Puoi copiare i file anche in Z:\\Squadra\\_inbox.')), p.bar(all, trashButton(p, { cosa: 'inbox' }, () => refresh(true))) || '');
     tele.replaceChildren(h('div', { className: 'foglio' }, h('h2', {}, 'Telegram'), !b ? h('p', { className: 'soft' }, 'Non collegato. Crea un bot con @BotFather e aggiungi SQUADRA_TELEGRAM_TOKEN nelle impostazioni dell\'app su Umbrel.')
       : b.errore ? h('p', { className: 'guasto' }, b.errore)
-      : b.collegato ? h('p', { className: 'soft' }, `Collegato: inoltra quello che vuoi a @${b.bot}. File fino a 20 MB.`)
+      : b.collegato ? [h('p', { className: 'soft' }, `Collegato: inoltra quello che vuoi a @${b.bot}. File fino a 20 MB.`), h('label', { className: 'passo' }, h('input', { type: 'checkbox', checked: b.avvisi, onchange: act(async e => { const on = e.target.checked; try { await api(U + '/avvisi', 'POST', { attivi: on }); say(on ? 'Avvisi accesi.' : 'Avvisi spenti.'); } finally { await refresh(true); } }) }), h('span', {}, 'Avvisami quando tocca a me. Dalle 22 alle 7 senza suono.'))]
       : b.link ? [h('p', {}, 'Apri il bot dal tuo telefono e premi Avvia. Da quel momento ascolta solo te.'), h('button', { className: 'pieno', onclick: () => open(b.link, '_blank', 'noopener') }, 'Collega Telegram')] : h('p', { className: 'soft' }, 'Mi collego a Telegram…')));
   };
   return loop(() => refresh(false));
@@ -453,7 +472,7 @@ function person(id) {
       d.lavori.length ? h('div', { className: 'lista' }, d.lavori.map(p.on ? j => h('label', { className: 'lavoro scegli' }, p.box(j.id, j.messaggi[0].testo.slice(0, 80), busyJob(j)), h('span', { className: 'nome' }, h('span', { className: 'titolo' }, j.messaggi[0].testo), h('span', { className: 'soft' }, when(j.aggiornato))), tag(j.stato)) : job)) : h('p', { className: 'soft' }, 'Nessun lavoro per ora.'),
       p.bar(free, trashButton(p, { cosa: 'lavori', agente: id }, () => refresh(true)))];
   }
-  const card = j => { const i = d.idee.find(i => i.lavoro === j.id); return i && [h('h3', {}, i.titolo), projectText(i, refresh), projectButtons(i, d.yuvomi, refresh)]; };
+  const card = j => { const i = d.idee.find(i => i.lavoro === j.id); return i && [h('h3', {}, i.titolo), projectText(i, false, refresh), projectButtons(i, refresh)]; };
   function job(j) {
     const act1 = a => act(async () => { await api(`/api/lavori/${j.id}/${a}`, 'POST', {}); await refresh(true); });
     const live = j.stato === 'in corso' || j.stato === 'in coda', k = 'r:' + j.id, box = !live && draft(k, { placeholder: j.stato === 'da approvare' ? 'Oppure chiedi una modifica' : 'Rispondi o chiedi altro', 'aria-label': 'Risposta' });
