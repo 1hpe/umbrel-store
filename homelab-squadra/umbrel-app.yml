@@ -2,7 +2,7 @@ manifestVersion: 1
 id: homelab-squadra
 category: ai
 name: Squadra
-version: "1.6.0"
+version: "1.7.0"
 tagline: A dashboard for your Claude Code assistants
 description: >-
   Give jobs to a team of Claude Code assistants from any browser. Each assistant
@@ -20,8 +20,8 @@ description: >-
 
   Unaffiliated with Anthropic.
 releaseNotes: >-
-  New look, taken from Yuvomi: side menu, bottom bar on the phone, light and dark theme.
-  The overview starts with what waits for you.
+  Three assistants can read the tasks and calendar of Yuvomi, and add to them when you ask.
+  The AI page shows which services are connected.
 developer: homelab
 website: https://github.com/1hpe/umbrel-store
 submitter: homelab

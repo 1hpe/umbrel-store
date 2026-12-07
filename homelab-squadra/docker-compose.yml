@@ -9,7 +9,7 @@ services:
       PROXY_AUTH_ADD: "false"
 
   web:
-    image: ghcr.io/1hpe/squadra:1.6.0@sha256:e62553c51f6b050423c2ca33ccff0aea4b9a7e21310cf1a68cfd09245e981a90
+    image: ghcr.io/1hpe/squadra:1.7.0@sha256:be6210133d471139fe7edc6a1b18774d1b1f94b260ae3785c7446bb8cb1a422a
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 15s
@@ -22,7 +22,7 @@ services:
       # Set on the Umbrel only (custom environment of "web"), never in this repo:
       # CLAUDE_CODE_OAUTH_TOKEN, SQUADRA_NOME, SQUADRA_DOMINIO, SQUADRA_CORNICI,
       # SQUADRA_HA_MCP, SQUADRA_UNRAID_MCP, SQUADRA_UMBREL_MCP, SQUADRA_UMBREL_TOKEN, SQUADRA_TELEGRAM_TOKEN,
-      # SQUADRA_GEMINI_KEY, SQUADRA_GEMINI_MODELLO (optional)
+      # SQUADRA_YUVOMI_MCP, SQUADRA_YUVOMI_TOKEN, SQUADRA_GEMINI_KEY, SQUADRA_GEMINI_MODELLO (optional)
     volumes:
       - ${APP_DATA_DIR}/data/app:/data
       - ${UMBREL_ROOT}/home/Squadra:/squadra
