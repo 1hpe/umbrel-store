@@ -84,7 +84,7 @@ const icon = id => Object.hasOwn(ICONS, id) ? h('span', { className: 'ico', html
 // Known assistants have a fixed place, so a new one does not change the colour of the others.
 const hue = id => { const k = Object.keys(ICONS).indexOf(id), n = k < 0 ? [...id].reduce((a, c) => a * 31 + c.charCodeAt(0) >>> 0, 7) % 97 : k; return '--c:hsl(' + Math.round(172 + (n * .618034 % 1) * 156) + ' 82% 74%)'; };
 
-let timer, goal = '', allLog = false, seen = '', tab = 'lavori', opened = new Set(), drafts = {}, wheel = 0;
+let showDone = false, timer, goal = '', allLog = false, seen = '', tab = 'lavori', opened = new Set(), drafts = {}, wheel = 0;
 const route = () => decodeURIComponent(location.hash.slice(1));
 const loop = fn => { clearTimeout(timer); const me = ++wheel; const go = async () => { if (me !== wheel) return; if (!document.hidden || !seen) try { await fn(); } catch (e) { if (e.message) say(e.message); } if (me === wheel) timer = setTimeout(go, 3000); }; return go(); };
 
@@ -121,7 +121,7 @@ function home() {
       d.log.length > 3 && h('button', { className: 'altro', 'data-id': 'altro', onclick: e => { allLog = !allLog; e.target.closest('.log').classList.toggle('tutto', allLog); e.target.textContent = allLog ? 'Mostra meno' : 'Mostra tutte'; } }, allLog ? 'Mostra meno' : 'Mostra tutte'));
     box.replaceChildren(...[
       h('div', { className: 'testata' }, h('img', { className: 'logo', src: '/icon.svg', alt: '' }), h('h1', {}, 'Squadra'), h('span', { className: 'spazio' }), n ? tag('da approvare', n === 1 ? '1 proposta da approvare' : n + ' proposte da approvare') : null, d.inbox.scegli > 0 && tag('da scegliere', d.inbox.scegli + ' da scegliere'),
-        target(h('button', { className: 'pieno', 'data-id': '_inbox', onclick: () => open1('_inbox') }, d.inbox.tutti ? `Inbox (${d.inbox.tutti})` : 'Inbox'), '/api/inbox', 'Inbox'), h('button', { 'data-id': '_ai', onclick: () => open1('_ai') }, 'AI'), window !== top && h('button', { onclick: () => open(location.href, '_blank', 'noopener') }, 'Apri a tutto schermo')),
+        target(h('button', { className: 'pieno', 'data-id': '_inbox', onclick: () => open1('_inbox') }, d.inbox.tutti ? `Inbox (${d.inbox.tutti})` : 'Inbox'), '/api/inbox', 'Inbox'), h('button', { 'data-id': '_ai', onclick: () => open1('_ai') }, 'AI'), h('button', { 'data-id': '_cestino', onclick: () => open1('_cestino') }, 'Cestino'), window !== top && h('button', { onclick: () => open(location.href, '_blank', 'noopener') }, 'Apri a tutto schermo')),
       d.pausa && h('div', { className: 'allerta' }, 'Claude ha finito i token. Lavorano le AI di riserva, dove ci sono. Riprovo con Claude dopo le ' + when(d.pausa) + '.'),
       !d.claude && h('div', { className: 'allerta' }, 'Claude non è ancora collegato. Aggiungi CLAUDE_CODE_OAUTH_TOKEN nelle impostazioni dell\'app su Umbrel.'),
       h('div', { className: 'piano' }, h('div', {}, d.assistenti.length ? [h('p', { className: 'soft solo-mouse' }, 'Trascina i file su un assistente: finiscono nei suoi materiali.'), h('div', { className: 'griglia' }, d.assistenti.map(card))] : h('p', {}, 'Nessun assistente trovato nella cartella Squadra.')), log)].filter(Boolean));
@@ -173,8 +173,44 @@ const thumb = (m, url) => m.tipo === 'foto' && !/hei[cf]$/i.test(m.nome) && m.pe
 const fileName = (m, url) => m.file ? [m.nome.replace(/\.album$/i, ''), h('span', { className: 'soft' }, m.file.length + ' file: ', m.file.map((f, i) => [i ? ' · ' : '', h('a', { href: url('/' + f.nome), target: '_blank', rel: 'noopener' }, f.nome)]))] : h('a', { href: url(''), target: '_blank', rel: 'noopener' }, m.nome);
 const cover = (m, url) => { const f = m.file?.find(f => f.tipo === 'foto' && !/hei[cf]$/i.test(f.nome)); return f ? h('img', { className: 'mini', loading: 'lazy', alt: '', src: url('/' + f.nome) }) : thumb(m, url('')); };
 
+// Rows that can be ticked. all: the keys that can be ticked now; a key that goes away is dropped.
+function picker(redraw) {
+  const p = { on: false, set: new Set(), stop() { p.on = false; p.set.clear(); } };
+  p.open = all => all.length > 0 && !p.on && h('button', { onclick: () => { p.on = true; redraw(); } }, 'Seleziona');
+  p.box = (key, label, off) => p.on && h('input', { type: 'checkbox', className: 'spunta', 'data-p': key, 'aria-label': 'Seleziona ' + label, checked: p.set.has(key), disabled: !!off, onchange: e => { e.target.checked ? p.set.add(key) : p.set.delete(key); redraw(); app.querySelector(`[data-p="${CSS.escape(key)}"]`)?.focus({ preventScroll: true }); } });
+  p.bar = (all, ...buttons) => {
+    for (const k of p.set) if (!all.includes(k)) p.set.delete(k);
+    if (!p.on) return null;
+    const n = p.set.size, full = n > 0 && n === all.length;
+    return h('div', { className: 'barra', role: 'toolbar', 'aria-label': 'Righe selezionate' }, h('strong', { 'aria-live': 'polite' }, n === 1 ? '1 selezionata' : n + ' selezionate'),
+      h('button', { onclick: () => { if (full) p.set.clear(); else for (const k of all) p.set.add(k); redraw(); } }, full ? 'Nessuna' : 'Tutte'), h('button', { onclick: () => { p.stop(); redraw(); } }, 'Annulla'), h('span', { className: 'spazio' }), n > 0 && buttons);
+  };
+  return p;
+}
+const rows = n => n === 1 ? '1 riga' : n + ' righe';
+// Deleted rows can be taken back from the trash, so there is no question first.
+const trashButton = (p, what, after) => h('button', { className: 'via', onclick: act(async () => {
+  const r = await api('/api/elimina', 'POST', { ...what, nomi: [...p.set] }); p.stop();
+  say(rows(r.fatti) + ' nel Cestino.' + (r.saltati ? ' ' + rows(r.saltati) + ' no: al lavoro o già spostate.' : '')); await after();
+}) }, 'Elimina');
+
+function trash() {
+  const box = h('div'); let d; const p = picker(() => draw());
+  const where = x => x.cosa === 'inbox' ? 'Inbox' : x.agente[0].toUpperCase() + x.agente.slice(1).replace(/-/g, ' ') + (x.cosa === 'lavori' ? ' · lavoro' : ' · materiale');
+  const back = ids => act(async () => { const r = await api('/api/cestino/ripristina', 'POST', { nomi: ids() }); p.stop(); say(r.fatti === 1 ? 'Ripristinata 1 riga.' : 'Ripristinate ' + r.fatti + ' righe.'); await refresh(true); });
+  const draw = () => {
+    const all = d.righe.map(x => x.id);
+    box.replaceChildren(h('div', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('span', { className: 'soft' }, 'Ogni riga si cancella per sempre 30 giorni dopo l\'eliminazione.'), h('span', { className: 'spazio' }), p.open(all)),
+      all.length ? h('ul', { className: 'file' }, d.righe.map(x => h('li', {}, p.box(x.id, x.nome), h('span', { className: 'nome' }, x.nome.replace(/\.album$/i, ''), h('span', { className: 'soft' }, where(x) + ' · fino al ' + new Date(x.scade).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }))),
+        !p.on && h('button', { onclick: back(() => [x.id]) }, 'Ripristina')))) : h('p', { className: 'soft' }, 'Cestino vuoto.')), p.bar(all, h('button', { className: 'pieno', onclick: back(() => [...p.set]) }, 'Ripristina')) || '');
+  };
+  const refresh = async force => { const x = await api('/api/cestino'), s = JSON.stringify(x); if (s === seen && !force) return; seen = s; d = x; draw(); };
+  app.replaceChildren(h('div', { className: 'testata' }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), h('h1', {}, 'Cestino')), box);
+  return loop(() => refresh(false));
+}
+
 function inbox() {
-  const U = '/api/inbox', bodyEl = h('div'), list = h('div'), tele = h('div'); let busy = false, d;
+  const U = '/api/inbox', bodyEl = h('div'), list = h('div'), tele = h('div'); let busy = false, d; const p = picker(() => draw());
   const t = h('textarea', { placeholder: 'Incolla un link o un testo', 'aria-label': 'Link o testo', value: drafts.inbox || '', oninput: e => { drafts.inbox = e.target.value; } });
   const upload = async files => { if (busy || !files.length) return; busy = true; await sendFiles(U, files, bodyEl); busy = false; await refresh(true).catch(() => {}); };
   bodyEl.append(dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); t.value = drafts.inbox = ''; say('Salvato nell\'inbox.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'spazio' }), h('button', {}, 'Salva'))), list, tele);
@@ -182,17 +218,19 @@ function inbox() {
   const name = id => d.assistenti.find(a => a.id === id)?.nome || id;
   const move = (f, assistente, progetto) => act(async () => { await api(U + '/sposta', 'POST', { nome: f.nome, assistente, progetto }); say('Spostato: ' + name(assistente) + '.'); await refresh(true); });
   const url = f => x => U + '/file?p=' + encodeURIComponent(f.nome + x);
-  const row = f => h('li', {}, cover(f, url(f)),
+  const row = f => h('li', {}, p.box(f.nome, f.nome, f.stato === 'in corso'), cover(f, url(f)),
     h('span', { className: 'nome' }, fileName(f, url(f)), h('span', { className: 'soft' }, size(f.peso) + ' · ' + when(f.data))), tag(f.stato),
-    f.stato !== 'in corso' && f.proposta && h('button', { className: 'pieno', onclick: move(f, f.proposta.assistente, f.proposta.progetto) }, name(f.proposta.assistente) + (f.proposta.progetto ? ' · ' + f.proposta.progetto : '')),
-    f.stato !== 'in corso' && h('select', { 'aria-label': 'Manda a', onchange: e => e.target.value && move(f, e.target.value)() }, h('option', { value: '' }, 'Manda a…'), d.assistenti.map(a => h('option', { value: a.id }, a.nome))));
+    !p.on && f.stato !== 'in corso' && f.proposta && h('button', { className: 'pieno', onclick: move(f, f.proposta.assistente, f.proposta.progetto) }, name(f.proposta.assistente) + (f.proposta.progetto ? ' · ' + f.proposta.progetto : '')),
+    !p.on && f.stato !== 'in corso' && h('select', { 'aria-label': 'Manda a', onchange: e => e.target.value && move(f, e.target.value)() }, h('option', { value: '' }, 'Manda a…'), d.assistenti.map(a => h('option', { value: a.id }, a.nome))));
   const refresh = async force => {
     const x = await api(U), s = JSON.stringify(x);
-    if ((s === seen && !force) || (!force && document.activeElement?.tagName === 'SELECT')) return; seen = s; d = x;
-    const b = d.telegram, can = d.file.some(f => f.pronto && f.stato !== 'in corso');
-    list.replaceChildren(h('div', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('span', { className: 'soft' }, `Il Coordinatore smista ogni ${d.ogni} minuti.`), h('span', { className: 'spazio' }),
-      can && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/smista', 'POST', {}); say(r.avviati ? 'Smistamento avviato.' : 'Niente da smistare ora.'); await refresh(true); }) }, 'Smista ora')),
-      d.file.length ? h('ul', { className: 'file' }, d.file.map(row)) : h('p', { className: 'soft' }, 'Inbox vuota. Puoi copiare i file anche in Z:\\Squadra\\_inbox.')));
+    if ((s === seen && !force) || (!force && document.activeElement?.tagName === 'SELECT')) return; seen = s; d = x; draw();
+  };
+  const draw = () => {
+    const b = d.telegram, all = d.file.filter(f => f.stato !== 'in corso').map(f => f.nome), can = d.file.some(f => f.pronto && f.stato !== 'in corso');
+    list.replaceChildren(h('div', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('span', { className: 'soft' }, `Il Coordinatore smista ogni ${d.ogni} minuti.`), h('span', { className: 'spazio' }), p.open(all),
+      !p.on && can && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/smista', 'POST', {}); say(r.avviati ? 'Smistamento avviato.' : 'Niente da smistare ora.'); await refresh(true); }) }, 'Smista ora')),
+      d.file.length ? h('ul', { className: 'file' }, d.file.map(row)) : h('p', { className: 'soft' }, 'Inbox vuota. Puoi copiare i file anche in Z:\\Squadra\\_inbox.')), p.bar(all, trashButton(p, { cosa: 'inbox' }, () => refresh(true))) || '');
     tele.replaceChildren(h('div', { className: 'foglio' }, h('h2', {}, 'Telegram'), !b ? h('p', { className: 'soft' }, 'Non collegato. Crea un bot con @BotFather e aggiungi SQUADRA_TELEGRAM_TOKEN nelle impostazioni dell\'app su Umbrel.')
       : b.errore ? h('p', { className: 'segno male', style: 'white-space:normal;border-radius:8px;padding:8px 12px' }, b.errore)
       : b.collegato ? h('p', { className: 'soft' }, `Collegato: inoltra quello che vuoi a @${b.bot}. File fino a 20 MB.`)
@@ -228,13 +266,13 @@ function models() {
 }
 
 function person(id) {
-  const U = '/api/a/' + encodeURIComponent(id); let d, busy = false, note;
+  const U = '/api/a/' + encodeURIComponent(id); let d, busy = false, note; const p = picker(() => draw());
   const nome = id[0].toUpperCase() + id.slice(1).replace(/-/g, ' ');
   const bodyEl = h('div'), bar = h('div', { className: 'schede', role: 'tablist' });
   app.replaceChildren(h('div', { className: 'testata', style: hue(id) }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), icon(id), h('h1', {}, nome)), bar, bodyEl);
   const tabs = () => bar.replaceChildren(...[['lavori', 'Lavori'], ['materiali', 'Materiali'], ['risultati', 'Risultati'], ['quaderno', 'Quaderno']].map(([k, t]) => {
     const n = k === 'lavori' ? d.lavori.filter(j => j.stato === 'da approvare').length : k === 'materiali' ? d.materiali.filter(m => m.stato === 'nuovo').length : 0;
-    return h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; note = null; tabs(); draw(); } }, n ? `${t} (${n})` : t);
+    return h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; note = null; p.stop(); tabs(); draw(); } }, n ? `${t} (${n})` : t);
   }));
   const refresh = async force => {
     const x = await api(U), s = JSON.stringify(x);
@@ -246,13 +284,17 @@ function person(id) {
   const draft = (k, at) => h('textarea', { ...at, value: drafts[k] || '', 'data-k': k, oninput: e => { drafts[k] = e.target.value; } });
   const radio = (name, opts) => h('span', { className: 'scelta', role: 'radiogroup' }, opts.map(([v, t], i) => h('label', {}, h('input', { type: 'radio', name, value: v, checked: (drafts[name] || opts[0][0]) === v, onchange: () => { drafts[name] = v; } }), t)));
 
+  const busyJob = j => j.stato === 'in corso' || j.stato === 'in coda';
   function jobs() {
+    const free = d.lavori.filter(j => !busyJob(j)).map(j => j.id);
     const t = draft(id + ':nuovo', { placeholder: 'Scrivi un lavoro da fare. Di\' anche quando è finito: "fatto quando…"', 'aria-label': 'Nuovo lavoro' });
     return [h('form', { className: 'foglio', onsubmit: act(async () => {
       const j = await api(U + '/lavori', 'POST', { testo: t.value, modo: drafts.modo || 'web', modello: drafts.modello || 'veloce', ia: drafts[id + ':ia'] || undefined }); drafts[id + ':nuovo'] = ''; opened.add(j.id); await refresh(true);
     }) }, t, h('div', { className: 'riga' }, radio('modo', [['web', 'Cerca sul web'], ['materiali', 'Usa i materiali']]), radio('modello', [['veloce', 'Veloce'], ['approfondito', 'Approfondito']]),
       d.ai.pronte.length > 1 && h('select', { 'aria-label': 'AI per questo lavoro', onchange: e => { drafts[id + ':ia'] = e.target.value; } }, [['', 'AI: ' + AI[d.ai.ai]], ...d.ai.pronte.filter(x => x !== d.ai.ai).map(x => [x, 'Solo stavolta: ' + AI[x]])].map(([v, t]) => h('option', { value: v, selected: (drafts[id + ':ia'] || '') === v }, t))), h('span', { className: 'spazio' }), h('button', { className: 'pieno' }, 'Affida il lavoro'))),
-      d.lavori.length ? d.lavori.map(job) : h('p', { className: 'soft' }, 'Nessun lavoro per ora.')];
+      free.length > 0 && !p.on && h('div', { className: 'riga', style: 'margin:0 0 10px' }, h('span', { className: 'spazio' }), p.open(free)),
+      d.lavori.length ? d.lavori.map(p.on ? j => h('label', { className: 'lavoro scegli' }, p.box(j.id, j.messaggi[0].testo.slice(0, 80), busyJob(j)), h('span', { className: 'titolo' }, j.messaggi[0].testo), tag(j.stato)) : job) : h('p', { className: 'soft' }, 'Nessun lavoro per ora.'),
+      p.bar(free, trashButton(p, { cosa: 'lavori', agente: id }, () => refresh(true)))];
   }
   function job(j) {
     const act1 = a => act(async () => { await api(`/api/lavori/${j.id}/${a}`, 'POST', {}); await refresh(true); });
@@ -270,14 +312,27 @@ function person(id) {
   };
   function mats() {
     const t = draft(id + ':nota', { placeholder: 'Incolla un link o un testo', 'aria-label': 'Link o testo' });
-    const fresh = d.materiali.filter(m => m.stato === 'nuovo' && m.tipo !== 'altro').length;
+    const fresh = d.materiali.filter(m => m.stato === 'nuovo' && m.tipo !== 'altro').length, busyMat = m => busyJob(m);
+    // Three groups, by whose turn it is. They follow the state, nobody has to move anything.
+    const yours = d.materiali.filter(m => ['da approvare', 'errore', 'fermato'].includes(m.stato)), todo = d.materiali.filter(m => m.stato === 'nuovo' || busyMat(m)), done = d.materiali.filter(m => !yours.includes(m) && !todo.includes(m));
+    const all = [...yours, ...todo, ...(showDone ? done : [])].filter(m => !busyMat(m)).map(m => m.nome);
+    const study = (nomi, label) => h('button', { onclick: act(async () => { const l = nomi(), r = await api(U + '/studia', 'POST', { nomi: l }); p.stop(); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, label);
+    const markAs = (nomi, stato, label) => h('button', { onclick: act(async () => { const r = await api(U + '/segna', 'POST', { nomi: nomi(), stato }); p.stop(); say((r.fatti === 1 ? '1 materiale spostato' : r.fatti + ' materiali spostati') + (stato === 'nuovo' ? ' in Da studiare.' : ' nei Fatti.')); await refresh(true); }) }, label);
+    const see = m => m.lavoro && d.lavori.some(j => j.id === m.lavoro) && h('button', { className: m.stato === 'da approvare' ? 'pieno' : '', onclick: () => { opened.add(m.lavoro); tab = 'lavori'; tabs(); draw(); [...bodyEl.querySelectorAll('details.lavoro')][d.lavori.findIndex(j => j.id === m.lavoro)]?.scrollIntoView({ block: 'center' }); } }, 'Vedi');
+    const row = m => h('li', {}, p.box(m.nome, m.nome, busyMat(m)), cover(m, x => fileUrl('materiali/' + m.nome + x)),
+      h('span', { className: 'nome' }, fileName(m, x => fileUrl('materiali/' + m.nome + x)), h('span', { className: 'soft' }, size(m.peso) + ' · ' + when(m.data))), m.stato === 'nuovo' ? m.tipo === 'altro' && tag('', 'non leggibile') : tag(m.stato),
+      !p.on && [see(m), !busyMat(m) && m.stato !== 'da approvare' && m.tipo !== 'altro' && study(() => [m.nome], done.includes(m) ? 'Studia di nuovo' : 'Studia'), ['nuovo', 'errore', 'fermato'].includes(m.stato) && markAs(() => [m.nome], 'non serve', 'Non serve')]);
+    const chosen = l => [...p.set].filter(n => l.some(m => m.nome === n)), open = l => l.filter(m => m.stato !== 'da approvare');
+    const buttons = () => [chosen(open([...yours, ...todo])).length > 0 && [study(() => chosen(open([...yours, ...todo])), 'Studia'), markAs(() => chosen(open([...yours, ...todo])), 'non serve', 'Non serve')],
+      chosen(done).length > 0 && markAs(() => chosen(done), 'nuovo', 'Da studiare'), trashButton(p, { cosa: 'materiali', agente: id }, () => refresh(true))];
+    const bar = p.bar(all); // drops what is no longer there before the buttons are made
     return [dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); drafts[id + ':nota'] = ''; say('Salvato nei materiali.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'soft' }, 'Dei link salvo il testo della pagina.'), h('span', { className: 'spazio' }), h('button', {}, 'Salva'))),
-      h('div', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('span', { className: 'soft' }, 'I nuovi vengono studiati ogni notte.'), h('span', { className: 'spazio' }), fresh > 0 && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/studia', 'POST', {}); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, `Studia ora (${fresh})`)),
-        d.materiali.length ? h('ul', { className: 'file' }, d.materiali.map(m => h('li', {},
-          cover(m, x => fileUrl('materiali/' + m.nome + x)),
-          h('span', { className: 'nome' }, fileName(m, x => fileUrl('materiali/' + m.nome + x)), h('span', { className: 'soft' }, size(m.peso) + ' · ' + when(m.data))), tag(m.stato),
-          m.lavoro && h('button', { onclick: () => { opened.add(m.lavoro); tab = 'lavori'; tabs(); draw(); [...bodyEl.querySelectorAll('details.lavoro')][d.lavori.findIndex(j => j.id === m.lavoro)]?.scrollIntoView({ block: 'center' }); } }, 'Vedi'),
-          ['nuovo', 'errore', 'fermato'].includes(m.stato) && m.tipo !== 'altro' && h('button', { onclick: act(async () => { await api(U + '/studia', 'POST', { nome: m.nome }); await refresh(true); }) }, 'Studia')))) : h('p', { className: 'soft' }, 'Ancora nessun materiale. Puoi metterli anche in Z:\\Squadra\\' + id + '\\materiali.'))];
+      all.length > 0 && !p.on && h('div', { className: 'riga', style: 'margin:0 0 10px' }, h('span', { className: 'spazio' }), p.open(all)),
+      yours.length > 0 && h('section', { className: 'foglio' }, h('h2', {}, 'Tocca a te (' + yours.length + ')'), h('ul', { className: 'file' }, yours.map(row))),
+      h('section', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('h2', { style: 'margin:0' }, 'Da studiare (' + todo.length + ')'), h('span', { className: 'spazio' }), fresh > 0 && !p.on && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/studia', 'POST', {}); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, 'Studia tutti ora')),
+        todo.length ? [h('p', { className: 'soft' }, 'Altrimenti li studia di notte, un po\' alla volta.'), h('ul', { className: 'file' }, todo.map(row))] : h('p', { className: 'soft' }, 'Niente da studiare. Puoi mettere i file anche in Z:\\Squadra\\' + id + '\\materiali.')),
+      done.length > 0 && h('section', { className: 'foglio' }, h('button', { className: 'apri', 'aria-expanded': String(showDone), onclick: () => { showDone = !showDone; draw(); } }, 'Fatti (' + done.length + ')', h('span', { 'aria-hidden': 'true' }, showDone ? '▾' : '▸')), showDone && h('ul', { className: 'file' }, done.map(row))),
+      bar && p.bar(all, buttons())];
   }
   const results = () => h('div', { className: 'foglio' }, d.risultati.length ? h('ul', { className: 'file' }, d.risultati.map(r => h('li', {}, h('span', { className: 'nome' }, h('a', { href: fileUrl('risultati/' + r.nome), target: '_blank', rel: 'noopener' }, r.nome), h('span', { className: 'soft' }, when(r.data)))))) : h('p', { className: 'soft' }, 'Qui trovi i file preparati da ' + nome + '.'));
   function notebook() {
@@ -293,6 +348,6 @@ function person(id) {
   }
   return loop(() => refresh(false));
 }
-function start() { seen = ''; const r = route(); scrollTo(0, 0); return r === '_inbox' ? inbox() : r === '_ai' ? models() : r ? person(r) : home(); }
-addEventListener('hashchange', () => { tab = 'lavori'; start(); });
+function start() { seen = ''; const r = route(); scrollTo(0, 0); return r === '_inbox' ? inbox() : r === '_ai' ? models() : r === '_cestino' ? trash() : r ? person(r) : home(); }
+addEventListener('hashchange', () => { tab = 'lavori'; showDone = false; start(); });
 start();

@@ -247,9 +247,11 @@ function albumStat(dir) {
   for (const n of fs.readdirSync(dir)) { const x = fs.statSync(path.join(dir, n)); if (!n.startsWith('.')) s.size += x.size; s.mtimeMs = Math.max(s.mtimeMs, x.mtimeMs); s.ctimeMs = Math.max(s.ctimeMs, x.ctimeMs); }
   return s;
 }
+const outcome = j => j.stato === 'fatto' ? 'studiato' : j.stato;
+const knownFile = id => path.join(DATA, 'materiali-' + id + '.json');
 function materials(agent) {
   const base = path.join(ROOT, agent, 'materiali'), out = [];
-  const known = readJson(path.join(DATA, 'materiali-' + agent + '.json'), {});
+  const known = readJson(knownFile(agent), {});
   const walk = (dir, rel, depth) => {
     let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of list) {
@@ -263,18 +265,29 @@ function materials(agent) {
       const key = r + '|' + s.size + '|' + Math.round(s.mtimeMs / 1000), k = known[key];
       const job = k?.lavoro && jobs.get(k.lavoro);
       out.push({ nome: r, tipo: file ? 'album' : KIND(r), file, peso: s.size, data: new Date(s.mtimeMs).toISOString(), key, lavoro: job?.id, pronto: Date.now() - s.mtimeMs > 20e3,
-        stato: !job ? 'nuovo' : job.stato === 'fatto' ? 'studiato' : job.stato });
+        stato: k?.esito === 'non serve' ? 'non serve' : job ? outcome(job) : k?.esito || 'nuovo' });
     }
   };
   walk(base, '', 0);
   return out.sort((a, b) => b.data.localeCompare(a.data));
 }
 function study(agent, m) {
-  const f = path.join(DATA, 'materiali-' + agent + '.json'), known = readJson(f, {});
+  const f = knownFile(agent), known = readJson(f, {});
   const j = newJob(agent, 'Studia: ' + m.nome, { tipo: 'studio', modo: 'materiali', materiale: m.nome });
   known[m.key] = { lavoro: j.id }; save(f, JSON.stringify(known));
   return j;
 }
+// By hand: "non serve" puts a material among the finished ones without studying it, "nuovo" puts it back.
+function mark(agent, names, stato) {
+  const f = knownFile(agent), known = readJson(f, {}), l = materials(agent).filter(m => names.includes(m.nome) && (stato === 'nuovo' ? DONE : ['nuovo', 'errore', 'fermato']).includes(m.stato));
+  for (const m of l) {
+    if (stato === 'nuovo') { delete known[m.key]; continue; }
+    const j = m.lavoro && jobs.get(m.lavoro); if (j) { j.stato = 'scartato'; put(j); }
+    known[m.key] = { ...known[m.key], esito: stato };
+  }
+  save(f, JSON.stringify(known)); return l.length;
+}
+const DONE = ['studiato', 'applicato', 'scartato', 'non serve'];
 function exec(cmd, args, { max = 5e6, ms = 30 * 60e3 } = {}) {
   return new Promise((ok, ko) => {
     const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -553,6 +566,54 @@ async function sortWork(j) {
 }
 setInterval(() => { try { sortInbox(false); } catch (e) { console.error(e); } }, INBOX_EVERY).unref();
 
+// ---------- trash ----------
+// One folder for each deleted thing: dati.json says what it was and where, contenuto/ holds it. Assistants cannot read it.
+const TRASH = path.join(ROOT, '_cestino'), KEEP = 30 * 864e5, UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+function toTrash(x, fill) {
+  const id = rid(), dir = path.join(TRASH, id); fs.mkdirSync(path.join(dir, 'contenuto'), { recursive: true });
+  try { save(path.join(dir, 'dati.json'), JSON.stringify({ id, quando: now(), ...x })); fill(path.join(dir, 'contenuto')); } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
+}
+function removeFile(base, m, x, knownPath) {
+  const known = readJson(knownPath, {}), src = path.join(base, ...m.nome.split('/'));
+  toTrash({ ...x, nome: m.nome, tipo: m.tipo, noto: known[m.key] }, to => fs.renameSync(src, path.join(to, path.basename(src))));
+  delete known[m.key]; save(knownPath, JSON.stringify(known));
+}
+function removeJob(j) {
+  toTrash({ cosa: 'lavori', agente: j.agente, nome: j.messaggi[0].testo.trim().split('\n')[0].slice(0, 160) }, to => save(path.join(to, 'lavoro.json'), JSON.stringify(j, null, 1)));
+  // What was studied stays studied, or the night would study it again.
+  if (j.tipo === 'studio') {
+    const f = knownFile(j.agente), known = readJson(f, {});
+    for (const k of Object.values(known)) if (k.lavoro === j.id && !k.esito) { const s = outcome(j); k.esito = s === 'da approvare' ? 'scartato' : DONE.includes(s) ? s : 'nuovo'; }
+    save(f, JSON.stringify(known));
+  }
+  if (j.tipo === 'smista' && j.stato === 'fermato') { const known = readJson(INBOX_FILE, {}); for (const k of Object.values(known)) if (k.lavoro === j.id) k.scegli = true; save(INBOX_FILE, JSON.stringify(known)); }
+  jobs.delete(j.id);
+  for (const d of [JOBS, path.join(ROOT, '_backup', 'lavori')]) fs.rmSync(path.join(d, j.id + '.json'), { force: true });
+}
+function trashList() {
+  let l; try { l = fs.readdirSync(TRASH); } catch { return []; }
+  return l.filter(n => UUID.test(n)).map(n => readJson(path.join(TRASH, n, 'dati.json'))).filter(x => x && UUID.test(x.id) && !isNaN(Date.parse(x.quando))).sort((a, b) => b.quando.localeCompare(a.quando));
+}
+function restore(x) {
+  const dir = path.join(TRASH, x.id), from = path.join(dir, 'contenuto');
+  if (x.cosa === 'lavori') {
+    const j = readJson(path.join(from, 'lavoro.json')); if (!UUID.test(j?.id || '') || !isAgent(j.agente)) throw new Bad(409, 'Questo lavoro non si può ripristinare.');
+    save(path.join(JOBS, j.id + '.json'), JSON.stringify(j, null, 1)); jobs.set(j.id, j);
+  } else {
+    const parts = String(x.nome).split('/'), inb = x.cosa === 'inbox';
+    if (parts.some(p => !p || p.startsWith('.') || /[\\]/.test(p)) || (!inb && !isAgent(String(x.agente)))) throw new Bad(409, 'Questo file non si può ripristinare.');
+    const base = inb ? INBOX : path.join(ROOT, x.agente, 'materiali'), to = path.join(base, ...parts.slice(0, -1)); fs.mkdirSync(to, { recursive: true });
+    const dst = freePath(to, parts.at(-1)); fs.renameSync(path.join(from, parts.at(-1)), dst);
+    if (x.noto) {
+      const n = [...parts.slice(0, -1), path.basename(dst)].join('/'), m = (inb ? inboxFiles() : materials(x.agente)).find(m => m.nome === n), f = inb ? INBOX_FILE : knownFile(x.agente);
+      if (m) save(f, JSON.stringify({ ...readJson(f, {}), [m.key]: x.noto }));
+    }
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+const emptyTrash = () => { for (const x of trashList()) if (Date.now() - Date.parse(x.quando) > KEEP) try { fs.rmSync(path.join(TRASH, x.id), { recursive: true, force: true }); } catch (e) { console.error('Cestino:', e.message); } };
+setTimeout(emptyTrash, 30e3).unref(); setInterval(emptyTrash, 12 * 3600e3).unref();
+
 // Text or link. In the inbox a link is kept even when its page cannot be read.
 async function saveNote(dir, t, keep) {
   fs.mkdirSync(dir, { recursive: true });
@@ -666,6 +727,7 @@ function sendFile(res, p) {
     'Content-Disposition': `${m ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(path.basename(p)).replace(/'/g, '%27')}` });
   fs.createReadStream(p).on('error', () => res.destroy()).pipe(res);
 }
+const names = l => { if (!Array.isArray(l) || !l.length || l.length > 2000 || l.some(x => typeof x !== 'string')) throw new Bad(400, 'Niente di selezionato.'); return [...new Set(l)]; };
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'), seg = u.pathname.split('/').filter(Boolean).map(s => { try { return decodeURIComponent(s); } catch { return ''; } });
   res.setHeader('Content-Security-Policy', CSP); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
@@ -742,6 +804,26 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    if (u.pathname === '/api/elimina' && req.method === 'POST') {
+      const b = await body(req), want = names(b.nomi); let l, go;
+      if (b.cosa === 'inbox') { l = inboxFiles().filter(f => want.includes(f.nome) && f.stato !== 'in corso'); go = f => removeFile(INBOX, f, { cosa: 'inbox' }, INBOX_FILE); }
+      else if (!isAgent(String(b.agente || ''))) throw new Bad(400, 'Assistente inesistente.');
+      else if (b.cosa === 'materiali') { l = materials(b.agente).filter(m => want.includes(m.nome) && !live({ stato: m.stato })); go = m => removeFile(path.join(ROOT, b.agente, 'materiali'), m, { cosa: 'materiali', agente: b.agente }, knownFile(b.agente)); }
+      else if (b.cosa === 'lavori') { l = ofAgent(b.agente).filter(j => want.includes(j.id) && !live(j) && running?.job !== j); go = removeJob; }
+      else throw new Bad(400, 'Non so cosa eliminare.');
+      let n = 0; for (const x of l) try { go(x); n++; } catch (e) { console.error('Elimina:', e.message); }
+      return send({ fatti: n, saltati: want.length - n });
+    }
+    if (seg[1] === 'cestino') {
+      if (!seg[2] && req.method === 'GET') return send({ righe: trashList().map(({ noto, ...x }) => ({ ...x, scade: new Date(Date.parse(x.quando) + KEEP).toISOString() })) });
+      if (seg[2] === 'ripristina' && req.method === 'POST') {
+        const want = names((await body(req)).nomi); let n = 0, why = '';
+        for (const x of trashList().filter(x => want.includes(x.id))) try { restore(x); n++; } catch (e) { why = e instanceof Bad ? e.message : 'Un file non si può ripristinare.'; if (!(e instanceof Bad)) console.error(e); }
+        if (!n && why) throw new Bad(409, why);
+        return send({ fatti: n, saltati: want.length - n });
+      }
+    }
+
     if (seg[1] === 'lavori' && req.method === 'POST') {
       const j = jobs.get(seg[2]); if (!j) throw new Bad(404, 'Lavoro inesistente.');
       const busy = j.stato === 'in corso' || j.stato === 'in coda', a = seg[3];
@@ -779,9 +861,13 @@ const server = http.createServer(async (req, res) => {
       }
       if (what === 'studia' && req.method === 'POST') {
         const b = await body(req), all = materials(id), busy = ['in coda', 'in corso'];
-        const l = b.nome ? all.filter(m => m.nome === b.nome && !busy.includes(m.stato)) : all.filter(m => m.stato === 'nuovo' && m.tipo !== 'altro');
+        const l = b.nome || b.nomi ? all.filter(m => (b.nome ? [b.nome] : names(b.nomi)).includes(m.nome) && m.tipo !== 'altro' && !busy.includes(m.stato)) : all.filter(m => m.stato === 'nuovo' && m.tipo !== 'altro');
         for (const m of l) study(id, m);
         return send({ avviati: l.length });
+      }
+      if (what === 'segna' && req.method === 'POST') {
+        const b = await body(req); if (!['non serve', 'nuovo'].includes(b.stato)) throw new Bad(400, 'Stato inesistente.');
+        return send({ fatti: mark(id, names(b.nomi), b.stato) });
       }
       const mat = path.join(home, 'materiali');
       if (what === 'materiali' && req.method === 'PUT') {

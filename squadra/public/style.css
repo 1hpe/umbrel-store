@@ -107,6 +107,13 @@ ul.file .mini { width: 46px; height: 46px; border-radius: 8px; object-fit: cover
 ul.file .nome { flex: 1; min-width: 0; }
 ul.file .nome a { color: inherit; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 ul.file .nome .soft { display: block; overflow-wrap: anywhere; } ul.file .nome .soft a { display: inline; white-space: normal; }
+.spunta { width: 24px; height: 24px; flex: none; margin: 0; accent-color: var(--fill); }
+.barra { position: sticky; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--me); border: 1px solid var(--main); border-radius: 14px; padding: 10px 12px; box-shadow: 0 8px 28px #000a; } .barra .spazio { flex: 1; }
+button.via { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
+button.via:hover { border-color: var(--bad); }
+button.apri { display: flex; justify-content: space-between; width: 100%; border: 0; background: none; padding: 0; font-weight: 700; font-size: 1.05rem; }
+label.scegli { display: flex; gap: 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 13px 16px; margin-bottom: 10px; cursor: pointer; }
+label.scegli .titolo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quaderno { min-height: 60vh; font: 15px/1.55 Consolas, ui-monospace, monospace; }
 progress { width: 100%; accent-color: var(--main); }
 .entra { max-width: 360px; margin: 12vh auto 0; }
@@ -125,6 +132,7 @@ progress { width: 100%; accent-color: var(--main); }
 @media (max-width: 560px) {
   .schede button { padding: 10px 8px; }
   .ass { min-height: 0; padding: 14px; } .ass .ruolo { margin-bottom: 10px; }
-  ul.file li { flex-wrap: wrap; } ul.file .nome { flex-basis: calc(100% - 60px); }
+  ul.file li { flex-wrap: wrap; } ul.file .nome { flex-basis: calc(100% - 60px); } ul.file li:has(.spunta) .nome { flex-basis: calc(100% - 100px); }
+  #avviso { bottom: calc(90px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) { #avviso, .ass { transition: none; } }
