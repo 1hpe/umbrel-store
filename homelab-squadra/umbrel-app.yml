@@ -1,0 +1,35 @@
+manifestVersion: 1
+id: homelab-squadra
+category: ai
+name: Squadra
+version: "1.0.0"
+tagline: A dashboard for your Claude Code assistants
+description: >-
+  Give jobs to a team of Claude Code assistants from any browser. Each assistant
+  is a folder with its own instructions, notebook, materials and results.
+
+
+  Drop photos, videos, audio, PDFs and notes into an assistant's materials: it
+  studies them and writes a proposal, which is applied only after you approve it.
+  Audio is transcribed on this Umbrel with Whisper.
+
+
+  Assistants live in the "Squadra" folder of your Umbrel Files. Set
+  CLAUDE_CODE_OAUTH_TOKEN in the app's custom environment (service "web").
+
+
+  Unaffiliated with Anthropic.
+releaseNotes: ""
+developer: homelab
+website: https://github.com/1hpe/umbrel-store
+submitter: homelab
+submission: https://github.com/1hpe/umbrel-store
+repo: https://github.com/1hpe/umbrel-store
+support: https://github.com/1hpe/umbrel-store/issues
+port: 8795
+icon: https://raw.githubusercontent.com/1hpe/umbrel-store/main/homelab-squadra/icon.svg
+gallery: []
+path: ""
+defaultUsername: ""
+deterministicPassword: true
+dependencies: []

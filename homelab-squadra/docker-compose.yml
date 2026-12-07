@@ -1,0 +1,38 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: homelab-squadra_web_1
+      APP_PORT: 8080
+      # The app has its own login (password shown by Umbrel), so it also works behind a reverse proxy.
+      PROXY_AUTH_ADD: "false"
+
+  web:
+    image: ghcr.io/1hpe/squadra:1.0.0@sha256:bb6e3b2a337660b8b250b98ba1920931c1370bb06f860db182cd6fbe5e44abd5
+    user: "1000:1000"
+    restart: on-failure
+    stop_grace_period: 15s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: Europe/Rome
+      SQUADRA_PASSWORD: ${APP_PASSWORD}
+      WHISPER_URL: http://homelab-squadra_whisper_1:9000
+      # Set on the Umbrel only (custom environment of "web"), never in this repo:
+      # CLAUDE_CODE_OAUTH_TOKEN, SQUADRA_NOME, SQUADRA_DOMINIO, SQUADRA_CORNICI,
+      # SQUADRA_HA_MCP, SQUADRA_UNRAID_MCP, SQUADRA_UMBREL_MCP, SQUADRA_UMBREL_TOKEN
+    volumes:
+      - ${APP_DATA_DIR}/data/app:/data
+      - ${UMBREL_ROOT}/home/Squadra:/squadra
+
+  whisper:
+    image: onerahmet/openai-whisper-asr-webservice:v2.0.1@sha256:fd36d1c44e4509720b0c4c578e62b62d72b76be194a79a680958b2a548d4070b
+    restart: on-failure
+    environment:
+      ASR_ENGINE: faster_whisper
+      ASR_MODEL: small
+      # Free the memory when nothing has been transcribed for 5 minutes
+      MODEL_IDLE_TIMEOUT: "300"
+    volumes:
+      - ${APP_DATA_DIR}/data/whisper:/root/.cache
