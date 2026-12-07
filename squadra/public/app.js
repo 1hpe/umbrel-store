@@ -85,6 +85,7 @@ const ICONS = {
   insegnante: '<path d="M12 6.500C10 5 7 4.500 3 4.500v14c4 0 7 .5 9 2 2-1.500 5-2 9-2v-14c-4 0-7 .5-9 2zM12 6.500v14"/>',
   consigliere: '<circle cx="12" cy="12" r="9"/><path d="m15.500 8.500-2 5-5 2 2-5z"/>',
   cinema: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M16 5v14M3 9.700h5M3 14.300h5M16 9.700h5M16 14.300h5"/>',
+  hobby: '<path d="M7 8h10a5 5 0 0 1 5 5c0 3-1 5-3 5-2.200 0-2.500-3-4.500-3h-5C7.500 15 7.200 18 5 18c-2 0-3-2-3-5a5 5 0 0 1 5-5zM8 10.500v3M6.500 12h3M15.500 11h.01M17.500 13h.01"/>',
   _home: '<rect x="3.500" y="3.500" width="7" height="9" rx="1.500"/><rect x="13.500" y="3.500" width="7" height="5" rx="1.500"/><rect x="13.500" y="11.500" width="7" height="9" rx="1.500"/><rect x="3.500" y="15.500" width="7" height="5" rx="1.500"/>',
   _team: '<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-3.600 2.900-6 6.500-6s6.500 2.400 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.600c2.100.8 3.500 2.700 3.500 5.400"/>',
   _ai: '<path d="M11 4l1.900 5.100L18 11l-5.100 1.900L11 18l-1.900-5.100L4 11l5.100-1.900zM19 16v5M16.500 18.500h5"/>',
@@ -106,7 +107,7 @@ const ICONS = {
 const svg = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
 const icon = id => Object.hasOwn(ICONS, id) ? h('span', { className: 'ico', html: svg(ICONS[id]) }) : h('span', { className: 'ico' }, id[0].toUpperCase());
 const draw1 = (id, cls) => { const t = h('template', { html: svg(ICONS[id]) }).content.firstChild; if (cls) t.setAttribute('class', cls); return t; };
-const HUES = { coordinatore: 'overview', sistemista: 'info', consigliere: 'neutral', casa: 'kitchen', salute: 'health', insegnante: 'time', cinema: 'people', commercialista: 'money', finanze: 'work', avvocato: 'records', carriera: 'amber', _inbox: 'overview', _home: 'overview', _ai: 'info', _cestino: 'neutral', _mano: 'amber', _guida: 'work', _bene: 'work', _ora: 'time', _team: 'overview' };
+const HUES = { coordinatore: 'overview', sistemista: 'info', consigliere: 'neutral', casa: 'kitchen', salute: 'health', insegnante: 'time', cinema: 'people', hobby: 'amber', commercialista: 'money', finanze: 'work', avvocato: 'records', carriera: 'amber', _inbox: 'overview', _home: 'overview', _ai: 'info', _cestino: 'neutral', _mano: 'amber', _guida: 'work', _bene: 'work', _ora: 'time', _team: 'overview' };
 const hue = id => '--c:var(--f-' + (Object.hasOwn(HUES, id) ? HUES[id] : ['time', 'work', 'kitchen', 'money', 'people', 'health', 'records'][[...id].reduce((a, c) => a * 31 + c.charCodeAt(0) >>> 0, 7) % 7]) + ')';
 const seal = id => { const i = icon(id); i.style.cssText = hue(id); return i; };
 const heading = (id, t, ...more) => h('div', { className: 'testata' }, seal(id), h('h1', {}, t), more);
@@ -117,7 +118,7 @@ const route = () => decodeURIComponent(location.hash.slice(1));
 const loop = fn => { clearTimeout(timer); const me = ++wheel; const go = async () => { if (me !== wheel) return; if (!document.hidden || !seen) try { await fn(); if (me === wheel && route() && ++age > 4) { age = 0; const d = await api('/api/squadra'); if (me === wheel) shell(d); } } catch (e) { if (e.message) say(e.message); } if (me === wheel) timer = setTimeout(go, 3000); }; return go(); };
 
 // ---------- menu ----------
-const GROUPS = [['Casa e famiglia', ['casa', 'salute', 'insegnante', 'cinema']], ['Soldi e lavoro', ['commercialista', 'finanze', 'avvocato', 'carriera']], ['Regia', ['coordinatore', 'consigliere', 'sistemista']]];
+const GROUPS = [['Casa e famiglia', ['casa', 'salute', 'insegnante', 'cinema', 'hobby']], ['Soldi e lavoro', ['commercialista', 'finanze', 'avvocato', 'carriera']], ['Regia', ['coordinatore', 'consigliere', 'sistemista']]];
 const grouped = () => [...GROUPS.map(([t, ids]) => [t, ids.map(id => team.assistenti.find(a => a.id === id)).filter(Boolean)]), ['Altri', team.assistenti.filter(a => !GROUPS.some(g => g[1].includes(a.id)))]].filter(g => g[1].length);
 const item = (id, t, n, live) => h('a', { className: 'voce', href: '#' + (id === '_home' ? '' : encodeURIComponent(id)), style: hue(id), 'data-m': id, 'aria-current': (route() || '_home') === id && 'page' }, icon(id), h('span', { className: 'testo' }, t), live && h('span', { className: 'vivo-punto', role: 'img', 'aria-label': 'al lavoro' }), count(n));
 const people = () => grouped().map(([t, l]) => [h('p', { className: 'sopra-titolo' }, t), l.map(a => item(a.id, a.nome, a.daApprovare + a.errori, a.alLavoro))]);
@@ -163,7 +164,7 @@ const GUIDE = [
   ['Dare un file', 'Sai a chi serve? Mettilo nei suoi Materiali. Non lo sai? Mettilo nell\'Inbox o mandalo al bot Telegram: lo smista il Coordinatore.'],
   ['Studiare i materiali', 'Premi «Studia», o aspetta: di notte ne studia un po\' da solo. «Non serve» lo mette nei Fatti senza studiarlo.'],
   ['Approvare', 'Dopo lo studio può arrivare una proposta. Si applica solo se premi «Approva». Puoi anche chiedere una modifica o scartarla.'],
-  ['Ritrovare le cose', 'In ogni assistente: «Risultati» ha i file che ha preparato, «Quaderno» ha quello che si ricorda.'],
+  ['Ritrovare le cose', 'In ogni assistente: «Idee» ha quelle salvate, da spuntare e mandare in Yuvomi. «Risultati» ha i file preparati, «Quaderno» quello che si ricorda.'],
   ['Servizi collegati', 'Coordinatore, Casa e Salute leggono Yuvomi e ci aggiungono attività se lo chiedi. Il Sistemista legge i server. Lo stato è nella pagina AI.'],
   ['Eliminare', 'Premi «Seleziona», scegli le righe ed elimina. Restano nel Cestino per 30 giorni e si possono ripristinare.'],
 ];
@@ -297,9 +298,9 @@ function inbox() {
   const move = (f, assistente, progetto) => act(async () => { await api(U + '/sposta', 'POST', { nome: f.nome, assistente, progetto }); say('Spostato: ' + name(assistente) + '.'); await refresh(true); });
   const url = f => x => U + '/file?p=' + encodeURIComponent(f.nome + x);
   const row = f => h('li', {}, p.box(f.nome, f.nome, f.stato === 'in corso'), cover(f, url(f)),
-    h('span', { className: 'nome' }, fileName(f, url(f)), h('span', { className: 'soft' }, size(f.peso) + ' · ' + when(f.data))), tag(f.stato),
+    h('span', { className: 'nome' }, fileName(f, url(f)), h('span', { className: 'soft' }, size(f.peso) + ' · ' + when(f.data))), f.scarica ? tag('in corso', 'scarica il video') : f.doppione ? tag('', 'già in ' + f.doppione) : tag(f.stato),
     !p.on && f.stato !== 'in corso' && f.proposta && h('button', { className: 'pieno', onclick: move(f, f.proposta.assistente, f.proposta.progetto) }, name(f.proposta.assistente) + (f.proposta.progetto ? ' · ' + f.proposta.progetto : '')),
-    !p.on && f.stato !== 'in corso' && h('select', { 'aria-label': 'Manda a', onchange: e => e.target.value && move(f, e.target.value)() }, h('option', { value: '' }, 'Manda a…'), d.assistenti.map(a => h('option', { value: a.id }, a.nome))));
+    !p.on && f.stato !== 'in corso' && !f.scarica && h('select', { 'aria-label': 'Manda a', onchange: e => e.target.value && move(f, e.target.value)() }, h('option', { value: '' }, 'Manda a…'), d.assistenti.map(a => h('option', { value: a.id }, a.nome))));
   const refresh = async force => {
     const x = await api(U), s = JSON.stringify(x);
     if ((s === seen && !force) || (!force && document.activeElement?.tagName === 'SELECT')) return; seen = s; d = x; draw();
@@ -351,7 +352,7 @@ function person(id) {
   const bodyEl = h('div'), bar = h('div', { role: 'tablist' });
   app.replaceChildren(heading(id, nome), h('div', { className: 'schede' }, bar), bodyEl);
   write = () => { if (!d) return; tab = 'lavori'; note = null; p.stop(); tabs(); draw(); const t = bodyEl.querySelector('textarea'); t?.focus({ preventScroll: true }); scrollTo({ top: 0 }); };
-  const tabs = () => bar.replaceChildren(...[['lavori', 'Lavori'], ['materiali', 'Materiali'], ['risultati', 'Risultati'], ['quaderno', 'Quaderno']].map(([k, t]) => {
+  const tabs = () => bar.replaceChildren(...[['lavori', 'Lavori'], ['materiali', 'Materiali'], ...(d.idee.length ? [['idee', 'Idee']] : []), ['risultati', 'Risultati'], ['quaderno', 'Quaderno']].map(([k, t]) => {
     const n = k === 'lavori' ? d.lavori.filter(j => j.stato === 'da approvare').length : k === 'materiali' ? d.materiali.filter(m => m.stato === 'nuovo').length : 0;
     return h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; note = null; p.stop(); tabs(); draw(); } }, t, count(n));
   }));
@@ -402,18 +403,42 @@ function person(id) {
     const markAs = (nomi, stato, label) => h('button', { onclick: act(async () => { const r = await api(U + '/segna', 'POST', { nomi: nomi(), stato }); p.stop(); say((r.fatti === 1 ? '1 materiale spostato' : r.fatti + ' materiali spostati') + (stato === 'nuovo' ? ' in Da studiare.' : ' nei Fatti.')); await refresh(true); }) }, label);
     const see = m => m.lavoro && d.lavori.some(j => j.id === m.lavoro) && h('button', { className: m.stato === 'da approvare' ? 'pieno' : '', onclick: () => { opened.add(m.lavoro); tab = 'lavori'; tabs(); draw(); [...bodyEl.querySelectorAll('details.lavoro')][d.lavori.findIndex(j => j.id === m.lavoro)]?.scrollIntoView({ block: 'center' }); } }, 'Vedi');
     const row = m => h('li', {}, p.box(m.nome, m.nome, busyMat(m)), cover(m, x => fileUrl('materiali/' + m.nome + x)),
-      h('span', { className: 'nome' }, fileName(m, x => fileUrl('materiali/' + m.nome + x)), h('span', { className: 'soft' }, size(m.peso) + ' · ' + when(m.data))), m.stato === 'nuovo' ? m.tipo === 'altro' && tag('', 'non leggibile') : tag(m.stato),
-      !p.on && [see(m), !busyMat(m) && m.stato !== 'da approvare' && m.tipo !== 'altro' && study(() => [m.nome], done.includes(m) ? 'Studia di nuovo' : 'Studia'), ['nuovo', 'errore', 'fermato'].includes(m.stato) && markAs(() => [m.nome], 'non serve', 'Non serve')]);
+      h('span', { className: 'nome' }, fileName(m, x => fileUrl('materiali/' + m.nome + x)), h('span', { className: 'soft' }, size(m.peso) + ' · ' + when(m.data))), m.scarica ? tag('in corso', 'scarica il video') : m.stato === 'nuovo' ? m.tipo === 'altro' && tag('', 'non leggibile') : tag(m.stato, m.stato === 'doppione' && m.di ? 'già in ' + m.di : m.stato),
+      !p.on && !m.scarica && [see(m), !busyMat(m) && m.stato !== 'da approvare' && m.tipo !== 'altro' && study(() => [m.nome], done.includes(m) ? 'Studia di nuovo' : 'Studia'), ['nuovo', 'errore', 'fermato'].includes(m.stato) && markAs(() => [m.nome], 'non serve', 'Non serve')]);
     const chosen = l => [...p.set].filter(n => l.some(m => m.nome === n)), open = l => l.filter(m => m.stato !== 'da approvare');
     const buttons = () => [chosen(open([...yours, ...todo])).length > 0 && [study(() => chosen(open([...yours, ...todo])), 'Studia'), markAs(() => chosen(open([...yours, ...todo])), 'non serve', 'Non serve')],
       chosen(done).length > 0 && markAs(() => chosen(done), 'nuovo', 'Da studiare'), trashButton(p, { cosa: 'materiali', agente: id }, () => refresh(true))];
     const bar = p.bar(all); // drops what is no longer there before the buttons are made
-    return [dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); drafts[id + ':nota'] = ''; say('Salvato nei materiali.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'soft' }, 'Dei link salvo il testo della pagina.'), h('span', { className: 'spazio' }), h('button', {}, 'Salva'))),
+    return [dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); drafts[id + ':nota'] = ''; say('Salvato nei materiali.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'soft' }, 'Dei link salvo il testo della pagina, o il video.'), h('span', { className: 'spazio' }), h('button', {}, 'Salva'))),
       yours.length > 0 && [h('div', { className: 'gruppo' }, h('h2', {}, 'Tocca a te · ' + yours.length), h('span', { className: 'spazio' }), p.open(all)), h('section', { className: 'foglio' }, h('ul', { className: 'file' }, yours.map(row)))],
       h('div', { className: 'gruppo' }, h('h2', {}, 'Da studiare · ' + todo.length), h('span', { className: 'spazio' }), !yours.length && p.open(all), fresh > 0 && !p.on && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/studia', 'POST', {}); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, 'Studia tutti ora')),
       h('section', { className: 'foglio' }, todo.length ? [h('p', { className: 'soft' }, 'Altrimenti li studia di notte, un po\' alla volta.'), h('ul', { className: 'file' }, todo.map(row))] : h('p', { className: 'soft', style: 'margin:0' }, 'Niente da studiare. Puoi mettere i file anche in Z:\\Squadra\\' + id + '\\materiali.')),
       done.length > 0 && [h('button', { className: 'apri', 'aria-expanded': String(showDone), onclick: () => { showDone = !showDone; draw(); } }, draw1('_freccia', 'freccia'), 'Fatti · ' + done.length), showDone && h('section', { className: 'foglio' }, h('ul', { className: 'file' }, done.map(row)))],
       bar && p.bar(all, buttons())];
+  }
+  // Saved ideas: what was started first, then the others. A finished or archived one goes to the bottom.
+  function ideas() {
+    const change = (i, b, done) => act(async () => { try { await api(U + '/idea', 'POST', { nome: i.nome, versione: i.versione, ...b }); if (done) say(done); } finally { await refresh(true); } });
+    const over = i => i.stato === 'archiviata' || (i.passi > 0 && i.fatti === i.passi), l = d.idee, ended = l.filter(over), on = l.filter(i => i.stato === 'iniziata' && !over(i)), rest = l.filter(i => !over(i) && i.stato !== 'iniziata');
+    const text = i => {
+      const out = []; let buf = []; const flush = () => { if (buf.join('').trim()) out.push(h('div', { className: 'msg', html: md(buf.join('\n')) })); buf = []; };
+      i.testo.replace(/\r/g, '').split('\n').forEach((x, n) => {
+        const s = /^\s*[-*] \[([ xX])\] (.*)$/.exec(x); if (!s) { if (!/^(# |\*\*Stato:\*\* )/.test(x)) buf.push(x.replace(/^_(.+)_$/, '*$1*')); return; }
+        flush(); const was = s[1] !== ' ';
+        out.push(h('label', { className: 'passo' + (was ? ' fatto' : '') }, h('input', { type: 'checkbox', checked: was, onchange: change(i, { riga: n, fatto: !was }) }), h('span', {}, s[2])));
+      });
+      flush(); return out;
+    };
+    const row = i => h('details', { className: 'lavoro', open: opened.has('idea:' + i.nome), ontoggle: e => { e.target.open ? opened.add('idea:' + i.nome) : opened.delete('idea:' + i.nome); } },
+      h('summary', {}, h('span', { className: 'nome' }, h('span', { className: 'titolo' }, i.titolo), h('span', { className: 'soft' }, i.stato === 'iniziata' && !over(i) && i.prossimo ? 'Prossimo: ' + i.prossimo : i.passi ? i.fatti + ' di ' + i.passi : 'Senza passi')), i.stato === 'iniziata' && i.passi > 0 && tag('', i.fatti + ' di ' + i.passi), draw1('_freccia', 'freccia')),
+      h('div', { className: 'dentro' }, text(i), h('div', { className: 'riga' },
+        over(i) ? i.stato === 'archiviata' && h('button', { onclick: change(i, { stato: '' }, 'Idea ripresa.') }, 'Riprendi')
+          : [i.stato !== 'iniziata' && h('button', { className: 'pieno', onclick: change(i, { stato: 'iniziata' }, 'Idea iniziata.') }, 'Inizia'),
+            d.yuvomi && i.prossimo && (i.inviato ? h('span', { className: 'soft' }, 'Il prossimo passo è già in Yuvomi.') : h('button', { onclick: change(i, { yuvomi: true }, 'Aggiunto in Yuvomi: ' + i.prossimo) }, 'Prossimo passo in Yuvomi')),
+            i.stato === 'iniziata' && h('button', { onclick: change(i, { stato: '' }, 'Rimessa tra quelle da iniziare.') }, 'Metti in pausa'), h('button', { onclick: change(i, { stato: 'archiviata' }, 'Idea archiviata.') }, 'Archivia')])));
+    const group = (t, l) => [h('div', { className: 'gruppo' }, h('h2', {}, t + ' · ' + l.length)), h('div', { className: 'lista' }, l.map(row))];
+    return [on.length ? group('Iniziate', on) : h('p', { className: 'soft' }, 'Nessuna idea iniziata. Scegline una o due, non di più.'), rest.length > 0 && group('Da iniziare', rest),
+      ended.length > 0 && [h('button', { className: 'apri', 'aria-expanded': String(showDone), onclick: () => { showDone = !showDone; draw(); } }, draw1('_freccia', 'freccia'), 'Finite e archiviate · ' + ended.length), showDone && h('div', { className: 'lista' }, ended.map(row))]];
   }
   const results = () => h('div', { className: 'foglio' }, d.risultati.length ? h('ul', { className: 'file' }, d.risultati.map(r => h('li', {}, h('span', { className: 'nome' }, h('a', { href: fileUrl('risultati/' + r.nome), target: '_blank', rel: 'noopener' }, r.nome), h('span', { className: 'soft' }, when(r.data)))))) : h('p', { className: 'soft' }, 'Qui trovi i file preparati da ' + nome + '.'));
   function notebook() {
@@ -424,7 +449,7 @@ function person(id) {
   function draw() {
     if (busy) return;
     const a = document.activeElement, k = a?.dataset?.k, pos = k && [a.selectionStart, a.selectionEnd];
-    bodyEl.replaceChildren(...[{ lavori: jobs, materiali: mats, risultati: results, quaderno: notebook }[tab]()].flat(9).filter(Boolean));
+    bodyEl.replaceChildren(...[{ lavori: jobs, materiali: mats, idee: ideas, risultati: results, quaderno: notebook }[tab]()].flat(9).filter(Boolean));
     if (k) { const n = bodyEl.querySelector(`[data-k="${CSS.escape(k)}"]`); if (n) { n.focus({ preventScroll: true }); n.setSelectionRange(...pos); } }
   }
   return loop(() => refresh(false));

@@ -161,6 +161,9 @@ main > .schede { max-width: 1240px; width: 100%; background: none; padding: 0; }
 .riga.sopra-lista { margin: 0 0 8px; }
 
 /* Group title above a list */
+.passo { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; cursor: pointer; } .passo input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--main); }
+.passo.fatto span { color: var(--soft); text-decoration: line-through; } .passo span { min-width: 0; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .passo { min-height: 44px; } }
 .gruppo { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 6px 4px 6px; }
 .gruppo h2 { margin: 0; font-size: .8125rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--soft); }
 button.apri { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 12px; background: none; padding: 0 4px; margin: 6px 0; color: var(--soft); font-size: .8125rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }

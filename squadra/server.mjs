@@ -260,6 +260,7 @@ async function runClaude(j, phase, prompt, ia) {
 // ---------- materials ----------
 const KIND = n => /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(n) ? 'foto' : /\.(mp4|mov|mkv|webm|m4v|avi|3gp)$/i.test(n) ? 'video' : /\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(n) ? 'audio'
   : /\.pdf$/i.test(n) ? 'pdf' : /\.docx$/i.test(n) ? 'word' : /\.(txt|md|csv|json|ya?ml|html?|srt|vtt|log|ini|py|js)$/i.test(n) ? 'testo' : 'altro';
+const LOADING = '.scarica';
 // A folder named "….album" is one material: photos and text that arrived together.
 const isAlbum = e => e.isDirectory() && /.\.album$/i.test(e.name);
 function albumFiles(dir) {
@@ -297,7 +298,7 @@ function materials(agent) {
       const key = r + '|' + s.size + '|' + Math.round(s.mtimeMs / 1000), k = known[key];
       const job = k?.lavoro && jobs.get(k.lavoro);
       out.push({ nome: r, tipo: file ? 'album' : KIND(r), file, peso: s.size, data: new Date(s.mtimeMs).toISOString(), key, lavoro: job?.id, pronto: Date.now() - s.mtimeMs > 20e3,
-        stato: k?.esito === 'non serve' ? 'non serve' : job ? outcome(job) : k?.esito || 'nuovo' });
+        stato: k?.esito === 'non serve' ? 'non serve' : job ? outcome(job) : k?.esito || 'nuovo', di: k?.di, scarica: !!file && fs.existsSync(path.join(p, LOADING)) });
     }
   };
   walk(base, '', 0);
@@ -313,13 +314,60 @@ function study(agent, m) {
 function mark(agent, names, stato) {
   const f = knownFile(agent), known = readJson(f, {}), l = materials(agent).filter(m => names.includes(m.nome) && (stato === 'nuovo' ? DONE : ['nuovo', 'errore', 'fermato']).includes(m.stato));
   for (const m of l) {
-    if (stato === 'nuovo') { delete known[m.key]; continue; }
+    if (stato === 'nuovo') { known[m.key] = { esito: 'nuovo' }; continue; } // kept, so a copy is not marked as such again
     const j = m.lavoro && jobs.get(m.lavoro); if (j) { j.stato = 'scartato'; put(j); }
     known[m.key] = { ...known[m.key], esito: stato };
   }
   save(f, JSON.stringify(known)); return l.length;
 }
-const DONE = ['studiato', 'applicato', 'scartato', 'non serve'];
+const DONE = ['studiato', 'applicato', 'scartato', 'non serve', 'doppione'];
+
+// ---------- copies ----------
+// A material that the assistant already has, among its documents or materials, is not studied again.
+const plain = t => t.normalize('NFC').toLowerCase().replace(/\[torna all'indice\]\([^)]*\)/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const prints = new Map();
+// Texts are compared without spaces and punctuation, other files by size and by their two ends.
+function printOf(p) {
+  let s; try { s = fs.statSync(p); } catch { return ''; }
+  const k = p + '|' + s.size + '|' + s.mtimeMs; if (prints.has(k)) return prints.get(k);
+  let v = '';
+  if (KIND(p) === 'testo' && s.size < 1e6) { const t = plain(read(p)); if (t.length > 40) v = 't' + sha(t); }
+  else if (s.size) try {
+    const n = Math.min(s.size, 1 << 20), b = Buffer.alloc(n * 2), fd = fs.openSync(p, 'r');
+    try { fs.readSync(fd, b, 0, n, 0); fs.readSync(fd, b, n, n, s.size - n); } finally { fs.closeSync(fd); }
+    v = 'b' + s.size + crypto.createHash('sha256').update(b).digest('hex');
+  } catch { return ''; }
+  prints.set(k, v); return v;
+}
+function documents(id) {
+  const base = path.join(ROOT, id, 'documenti'), out = [];
+  const walk = (dir, depth) => { let l; try { l = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; } for (const e of l) if (!e.name.startsWith('.')) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (depth < 4) walk(p, depth + 1); } else if (e.isFile()) out.push(p); } };
+  walk(base, 0); return out;
+}
+const looked = new Set();
+function findCopies() {
+  for (const id of fs.readdirSync(ROOT).filter(isAgent)) {
+    const known = readJson(knownFile(id), {}), l = materials(id).filter(m => m.tipo !== 'album'), fresh = m => m.stato === 'nuovo' && m.pronto && !known[m.key] && !looked.has(id + '/' + m.key);
+    if (!l.some(fresh)) continue;
+    const seen = new Map(documents(id).map(p => [printOf(p), 'documenti'])); let n = 0;
+    // What was already dealt with comes first, then the oldest.
+    for (const m of l.sort((a, b) => (a.stato === 'nuovo') - (b.stato === 'nuovo') || a.data.localeCompare(b.data))) {
+      const f = printOf(path.join(ROOT, id, 'materiali', ...m.nome.split('/')));
+      if (fresh(m)) { looked.add(id + '/' + m.key); if (f && seen.has(f)) { known[m.key] = { esito: 'doppione', di: seen.get(f) }; n++; continue; } }
+      if (f && !seen.has(f)) seen.set(f, 'materiali');
+    }
+    if (n) save(knownFile(id), JSON.stringify(known));
+  }
+}
+setInterval(() => { try { findCopies(); } catch (e) { console.error('Doppioni:', e.message); } }, 60e3).unref();
+// In the inbox a copy waits for the user: the same file may be meant for somebody else.
+function inboxCopies() {
+  const l = inboxFiles().filter(f => f.pronto && f.tipo !== 'album' && !f.doppione && f.stato !== 'in corso'); if (!l.length) return;
+  const seen = new Map(), known = readJson(INBOX_FILE, {}); let n = 0;
+  for (const a of agents()) for (const p of [...documents(a.id), ...materials(a.id).filter(m => m.tipo !== 'album').map(m => path.join(ROOT, a.id, 'materiali', ...m.nome.split('/')))]) { const f = printOf(p); if (f && !seen.has(f)) seen.set(f, a.nome); }
+  for (const f of l) { const w = seen.get(printOf(path.join(INBOX, ...f.nome.split('/')))); if (w) { known[f.key] = { scegli: true, doppione: w }; n++; } }
+  if (n) save(INBOX_FILE, JSON.stringify(known));
+}
 function exec(cmd, args, { max = 5e6, ms = 30 * 60e3 } = {}) {
   return new Promise((ok, ko) => {
     const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -426,6 +474,10 @@ Se non c'è niente da applicare, non metterla.`;
 }
 
 async function fetchLink(u) {
+  const at = { url: u };
+  try { return await readPage(u, at); } catch (e) { e.url = at.url; throw e; }
+}
+async function readPage(u, at) {
   for (let i = 0; i < 5; i++) {
     if (!publicUrl(u, 2000)) throw new Bad(400, 'Servono indirizzi https pubblici.');
     const a = await dns.lookup(new URL(u).hostname, { all: true }).catch(() => { throw new Bad(400, 'Sito non trovato.'); });
@@ -433,7 +485,7 @@ async function fetchLink(u) {
     for (const [n, b] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]]) block.addSubnet(n, b, 'ipv4');
     if (a.some(x => x.family === 4 ? block.check(x.address) : !/^[23]/.test(x.address))) throw new Bad(400, 'Indirizzo della rete locale non consentito.');
     const r = await fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(20e3), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Squadra)' } }).catch(() => { throw new Bad(502, 'Il sito non risponde.'); });
-    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { u = new URL(r.headers.get('location'), u).href; continue; }
+    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { at.url = u = new URL(r.headers.get('location'), u).href; continue; }
     if (!r.ok) throw new Bad(502, `Il sito ha risposto ${r.status}.`);
     if (!/text\/|json|xml/.test(r.headers.get('content-type') || '')) throw new Bad(400, 'Non è una pagina di testo: scarica il file e caricalo.');
     let html = '', dec = new TextDecoder(); for await (const c of r.body) { html += dec.decode(c, { stream: true }); if (html.length > 3e6) break; }
@@ -476,7 +528,7 @@ setTimeout(keepCopy, 20e3).unref(); setInterval(keepCopy, 3600e3).unref();
 setInterval(() => {
   const d = new Date(), day = d.toDateString(), f = path.join(DATA, 'notte.txt');
   if (d.getHours() !== NIGHT_HOUR || read(f) === day) return;
-  save(f, day);
+  save(f, day); findCopies();
   let left = NIGHT_MAX;
   for (const a of agents()) for (const m of materials(a.id)) if (left > 0 && m.stato === 'nuovo' && m.pronto && m.tipo !== 'altro') { study(a.id, m); left--; }
 }, 60e3).unref();
@@ -507,7 +559,7 @@ function inboxFiles() {
       const key = r + '|' + s.size + '|' + Math.round(s.mtimeMs / 1000), k = known[key] || {}, job = k.lavoro && jobs.get(k.lavoro);
       // A copy from another computer keeps the old date, but ctime moves until the copy is complete.
       const pronto = Date.now() - Math.max(s.mtimeMs, s.ctimeMs) > 20e3;
-      out.push({ nome: r, tipo: file ? 'album' : KIND(r), file, peso: s.size, data: new Date(Math.max(s.mtimeMs, s.ctimeMs)).toISOString(), key, pronto, tentativi: k.tentativi || 0, proposta: k.proposta,
+      out.push({ nome: r, tipo: file ? 'album' : KIND(r), file, peso: s.size, data: new Date(Math.max(s.mtimeMs, s.ctimeMs)).toISOString(), key, pronto, tentativi: k.tentativi || 0, proposta: k.proposta, doppione: k.doppione, scarica: !!file && fs.existsSync(path.join(p, LOADING)),
         riprova: job?.stato === 'errore' && Date.now() - Date.parse(job.aggiornato) < RETRY,
         stato: live(job) ? 'in corso' : k.scegli || job?.stato === 'fermato' || (k.tentativi || 0) >= TRIES ? 'da scegliere' : 'in attesa' });
     }
@@ -528,7 +580,8 @@ function moveOut(f, id, project) {
 // force: asked by hand, so files that failed or were doubtful are tried again.
 function sortInbox(force) {
   if (!agentReady('coordinatore') || [...jobs.values()].some(j => j.tipo === 'smista' && live(j)) || !isAgent('coordinatore')) return 0;
-  const l = inboxFiles().filter(f => f.pronto && (force || (f.stato === 'in attesa' && !f.riprova))).reverse().slice(0, INBOX_MAX);
+  inboxCopies();
+  const l = inboxFiles().filter(f => f.pronto && !f.doppione && (force || (f.stato === 'in attesa' && !f.riprova))).reverse().slice(0, INBOX_MAX);
   if (!l.length) return 0;
   // The new attempt replaces the failed one.
   for (const j of jobs.values()) if (j.tipo === 'smista' && j.stato === 'errore') { j.stato = 'scartato'; put(j); }
@@ -646,13 +699,120 @@ function restore(x) {
 const emptyTrash = () => { for (const x of trashList()) if (Date.now() - Date.parse(x.quando) > KEEP) try { fs.rmSync(path.join(TRASH, x.id), { recursive: true, force: true }); } catch (e) { console.error('Cestino:', e.message); } };
 setTimeout(emptyTrash, 30e3).unref(); setInterval(emptyTrash, 12 * 3600e3).unref();
 
+// ---------- videos from links ----------
+// MeTube, another app on the same Umbrel, downloads them. Only links of known video sites are handed over.
+const METUBE = (E.SQUADRA_METUBE || '').trim().replace(/\/+$/, '');
+const isVideo = u => { try { const x = new URL(u); return !!METUBE && /^https?:$/.test(x.protocol) && /(^|\.)(youtube\.com|youtu\.be|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|reddit\.com|redd\.it|vimeo\.com|twitter\.com|x\.com)$/i.test(x.hostname); } catch { return false; } };
+// A short link often leads to an address that holds the title.
+const fullAddress = (e, link) => { try { const u = new URL(e.url), s = u.origin + u.pathname; return link.startsWith(s) ? '' : '\nIndirizzo completo: ' + s; } catch { return ''; } };
+// The link becomes an album at once. While this hidden file is there the album counts as still arriving, also after a restart.
+function saveVideo(dir, t, link, name) {
+  const own = !/\.album$/i.test(dir), to = own ? freePath(dir, cleanName(name.replace(/\.txt$/, '') + '.album')) : dir;
+  fs.mkdirSync(to, { recursive: true });
+  const txt = freePath(to, 'link.txt'); fs.writeFileSync(txt, t + '\n\nSalvato: ' + now().slice(0, 10) + '\n');
+  if (!fs.existsSync(path.join(to, LOADING))) { fs.writeFileSync(path.join(to, LOADING), JSON.stringify({ id: 'sq' + rid().slice(0, 8), link, own, txt: path.basename(txt) })); getVideo(to).catch(e => console.error('Video:', e.message)); }
+  return path.basename(to);
+}
+async function getVideo(dir) {
+  const flag = path.join(dir, LOADING), v = readJson(flag); if (!v?.id || !isVideo(v.link)) return fs.rmSync(flag, { force: true });
+  const beat = setInterval(() => { try { const d = new Date(); fs.utimesSync(flag, d, d); } catch { /* moved or deleted */ } }, 5e3);
+  const call = async (p, b, ms = 30e3) => {
+    const r = await fetch(METUBE + p, { ...(b ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) } : {}), signal: AbortSignal.timeout(ms) }).catch(() => { throw new Error('MeTube non risponde.'); });
+    if (!r.ok) throw new Error('MeTube ha risposto ' + r.status + '.'); return r;
+  };
+  const find = async () => { const h = await (await call('/history')).json(); return [...(h.done || []), ...(h.queue || []), ...(h.pending || [])].find(x => x.custom_name_prefix === v.id); };
+  const note = s => fs.appendFileSync(path.join(dir, v.txt), '\n' + s + '\n');
+  let x, title = '';
+  try {
+    x = await find();
+    if (!x) { const r = await (await call('/add', { url: v.link, download_type: 'video', codec: 'auto', format: 'mp4', quality: '480', custom_name_prefix: v.id, playlist_item_limit: 1, auto_start: true }, 3 * 60e3)).json(); if (r.status === 'error') throw new Error(r.msg || 'Non riuscito.'); }
+    for (let i = 0, lost = 0; ; i++) {
+      x = await find(); if (x?.status === 'finished' && x.filename) break;
+      if (x?.status === 'error') throw new Error(x.msg || x.error || 'Non riuscito.');
+      if ((!x && ++lost > 8) || i > 600) throw new Error('Non è arrivato niente.');
+      await new Promise(r => setTimeout(r, 3e3)); if (!fs.existsSync(flag)) return;
+    }
+    const r = await call('/download/' + x.filename.split('/').map(encodeURIComponent).join('/'), null, 20 * 60e3);
+    await receive(r.body, dir, 'video' + (path.extname(x.filename) || '.mp4'));
+    title = String(x.title || '').replace(v.id + '.', '').trim(); if (title) note('Titolo: ' + title);
+  } catch (e) {
+    if (!fs.existsSync(flag)) return;
+    // Not a video, or not for everybody: the text of the page is the next best thing.
+    note('Video non scaricato: ' + String(e.message).replace(/\x1b\[[\d;]*m|https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 200));
+    const p = await fetchLink(v.link).catch(e => ({ e }));
+    if (p.e) note('Testo della pagina non letto.' + fullAddress(p.e, v.link)); else { title = p.title; note('Titolo: ' + p.title + '\nFonte: ' + p.url + '\n\n' + p.text); }
+  } finally {
+    clearInterval(beat);
+    if (x) await call('/delete', { ids: [x.url], where: 'done', delete_files: true }).catch(() => {});
+  }
+  try {
+    fs.rmSync(flag, { force: true }); if (!v.own) return;
+    const up = path.dirname(dir), name = title ? now().slice(0, 10) + ' ' + title : path.basename(dir).replace(/\.album$/i, ''), l = fs.readdirSync(dir);
+    if (l.length === 1 && l[0] === v.txt) { fs.renameSync(path.join(dir, v.txt), freePath(up, cleanName(name + '.txt'))); fs.rmdirSync(dir); }
+    else if (title) fs.renameSync(dir, freePath(up, cleanName(name + '.album')));
+  } catch (e) { console.error('Video:', e.message); }
+}
+function resumeVideos() {
+  const walk = (dir, depth) => { let l; try { l = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; } for (const e of l) if (e.isDirectory() && !e.name.startsWith('.')) { const p = path.join(dir, e.name); if (fs.existsSync(path.join(p, LOADING))) getVideo(p).catch(e => console.error('Video:', e.message)); else if (depth < 4) walk(p, depth + 1); } };
+  walk(INBOX, 0); for (const id of fs.readdirSync(ROOT).filter(isAgent)) walk(path.join(ROOT, id, 'materiali'), 0);
+}
+
+// ---------- ideas ----------
+// One Markdown file each, in documenti/idee. The boxes and the state are kept in the file, so the assistants see them too.
+const STEP = /^(\s*[-*] \[)([ xX])(\] )(.*?)(\r?)$/, STATE = /^\*\*Stato:\*\* (iniziata|archiviata)\b.*\r?\n(\r?\n)?/m, SENT = ' · in Yuvomi';
+const ideaDir = id => path.join(ROOT, id, 'documenti', 'idee');
+// The first open box under "Passi", or the first one anywhere.
+function nextStep(lines) {
+  const open = (l, i) => STEP.exec(l)?.[2] === ' ' ? i : -1, from = lines.findIndex(l => /^## Passi\s*$/.test(l)), all = lines.map(open).filter(i => i >= 0);
+  return all.find(i => i > from) ?? all[0] ?? -1;
+}
+function ideas(id) {
+  let l; try { l = fs.readdirSync(ideaDir(id), { withFileTypes: true }); } catch { return []; }
+  return l.filter(e => e.isFile() && /\.md$/i.test(e.name) && !e.name.startsWith('.')).map(e => {
+    const t = read(path.join(ideaDir(id), e.name)), lines = t.split('\n'), s = lines.map(x => STEP.exec(x)).filter(Boolean), n = nextStep(lines);
+    return { nome: e.name, titolo: /^# (.+?)\s*$/m.exec(t)?.[1] || e.name.replace(/\.md$/i, ''), testo: t, versione: sha(t), stato: STATE.exec(t)?.[1] || '', passi: s.length, fatti: s.filter(x => x[2] !== ' ').length, prossimo: n < 0 ? '' : STEP.exec(lines[n])[4].replace(SENT, ''), inviato: n >= 0 && lines[n].includes(SENT) };
+  }).sort((a, b) => a.titolo.localeCompare(b.titolo, 'it'));
+}
+async function addTask(title, description) {
+  const l = LINKS.yuvomi; if (!linked(l)) throw new Bad(409, 'Yuvomi non è collegato.');
+  const r = await fetch(l.url.trim(), { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15e3), headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...bearer(l) },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'create_task', arguments: { title, description, idempotency_key: 'squadra-' + sha(title + '|' + description).slice(0, 40) } } }) }).catch(() => { throw new Bad(502, 'Yuvomi non risponde.'); });
+  const o = await r.json().catch(() => null);
+  if (!r.ok || !o?.result || o.error || o.result.isError) throw new Bad(502, 'Yuvomi non ha aggiunto l\'attività.');
+}
+async function changeIdea(id, b) {
+  const one = ideas(id).find(i => i.nome === b.nome); if (!one) throw new Bad(404, 'Idea inesistente.');
+  const p = path.join(ideaDir(id), one.nome), old = one.testo, lines = old.split('\n'); let t;
+  const fresh = () => { if (sha(read(p)) !== b.versione) throw new Bad(409, 'L\'idea è cambiata nel frattempo. Riprova.'); }; fresh();
+  if (Number.isInteger(b.riga)) {
+    if (!STEP.test(lines[b.riga] || '')) throw new Bad(400, 'Passo inesistente.');
+    lines[b.riga] = lines[b.riga].replace(STEP, (_, a, x, c, d, e) => a + (b.fatto ? 'x' : ' ') + c + d + e); t = lines.join('\n');
+  } else if (b.yuvomi) {
+    const n = nextStep(lines); if (n < 0) throw new Bad(409, 'Non ci sono passi da fare.');
+    if (one.inviato) throw new Bad(409, 'Il prossimo passo è già in Yuvomi.');
+    await addTask(one.prossimo.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, '$1').slice(0, 200), 'Idea: ' + one.titolo + ' (Squadra)'); fresh();
+    lines[n] = lines[n].replace(STEP, (_, a, x, c, d, e) => a + x + c + d + SENT + e); t = lines.join('\n');
+    if (one.stato !== 'iniziata') t = setState(t, 'iniziata');
+  } else if (['iniziata', 'archiviata', ''].includes(b.stato)) t = setState(old, b.stato);
+  else throw new Bad(400, 'Richiesta non valida.');
+  // The same idea can belong to two assistants: the copies stay equal.
+  for (const a of fs.readdirSync(ROOT).filter(isAgent)) { const q = path.join(ideaDir(a), one.nome); if (fs.existsSync(q) && read(q) === old) fs.writeFileSync(q, t); }
+  return { ok: true };
+}
+function setState(t, s) {
+  t = t.replace(STATE, ''); if (!s) return t;
+  const line = '**Stato:** ' + s + ' il ' + now().slice(0, 10) + '\n\n', m = /^# .*\r?\n(\r?\n)?/m.exec(t), at = m ? m.index + m[0].length : 0;
+  return t.slice(0, at) + line + t.slice(at);
+}
+
 // Text or link. In the inbox a link is kept even when its page cannot be read.
 async function saveNote(dir, t, keep) {
   fs.mkdirSync(dir, { recursive: true });
   const d = now().slice(0, 10), link = /https?:\/\/\S+/.exec(t)?.[0]; let name = d + ' ' + t.split('\n')[0].slice(0, 60) + '.txt', out = t;
   if (link && (link === t || (keep && t.length < 1000))) {
+    if (isVideo(link)) return saveVideo(dir, t, link, name);
     try { const l = await fetchLink(link); name = d + ' ' + l.title + '.txt'; out = (link === t ? '' : t + '\n\n') + 'Titolo: ' + l.title + '\nFonte: ' + l.url + '\nSalvato: ' + d + '\n\n' + l.text; }
-    catch (e) { if (!keep) throw e; out = t + '\n\nSalvato: ' + d + '. Testo della pagina non letto: ' + (e instanceof Bad ? e.message : 'errore.'); }
+    catch (e) { if (!keep) throw e; out = t + '\n\nSalvato: ' + d + '. Testo della pagina non letto: ' + (e instanceof Bad ? e.message : 'errore.') + fullAddress(e, link); }
   }
   const p = freePath(dir, cleanName(name)); fs.writeFileSync(p, out); return path.basename(p);
 }
@@ -880,8 +1040,9 @@ const server = http.createServer(async (req, res) => {
       const id = seg[2], home = path.join(ROOT, id), what = seg[3], stato = path.join(home, 'stato.md');
       if (!what && req.method === 'GET') {
         const t = read(stato), ris = []; try { for (const e of fs.readdirSync(path.join(home, 'risultati'), { withFileTypes: true })) if (e.isFile() && !e.name.startsWith('.')) ris.push({ nome: e.name, data: fs.statSync(path.join(home, 'risultati', e.name)).mtime.toISOString() }); } catch { /* empty */ }
-        return send({ ai: { ...aiOf(id), pronte: Object.keys(AI).filter(aiReady) }, lavori: ofAgent(id).slice(0, 60).map(view), materiali: materials(id).map(({ key, ...m }) => m), risultati: ris.sort((a, b) => b.data.localeCompare(a.data)), stato: t, versione: sha(t) });
+        return send({ ai: { ...aiOf(id), pronte: Object.keys(AI).filter(aiReady) }, lavori: ofAgent(id).slice(0, 60).map(view), materiali: materials(id).map(({ key, ...m }) => m), risultati: ris.sort((a, b) => b.data.localeCompare(a.data)), stato: t, versione: sha(t), idee: ideas(id), yuvomi: linked(LINKS.yuvomi) });
       }
+      if (what === 'idea' && req.method === 'POST') return send(await changeIdea(id, await body(req)));
       if (what === 'lavori' && req.method === 'POST') {
         const b = await body(req);
         return send(view(newJob(id, str(b.testo, 'Lavoro'), { modo: b.modo === 'materiali' ? 'materiali' : 'web', modello: b.modello === 'approfondito' ? 'approfondito' : 'veloce', ...(Object.hasOwn(AI, b.ia || '') && aiReady(b.ia) ? { ia: b.ia } : {}) })));
@@ -893,7 +1054,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (what === 'studia' && req.method === 'POST') {
         const b = await body(req), all = materials(id), busy = ['in coda', 'in corso'];
-        const l = b.nome || b.nomi ? all.filter(m => (b.nome ? [b.nome] : names(b.nomi)).includes(m.nome) && m.tipo !== 'altro' && !busy.includes(m.stato)) : all.filter(m => m.stato === 'nuovo' && m.tipo !== 'altro');
+        const l = b.nome || b.nomi ? all.filter(m => (b.nome ? [b.nome] : names(b.nomi)).includes(m.nome) && m.tipo !== 'altro' && !m.scarica && !busy.includes(m.stato)) : (findCopies(), materials(id)).filter(m => m.stato === 'nuovo' && m.tipo !== 'altro' && !m.scarica);
         for (const m of l) study(id, m);
         return send({ avviati: l.length });
       }
@@ -924,5 +1085,5 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.requestTimeout = 0; // large videos from a phone can take long
-server.listen(Number(E.PORT || 8080), () => { console.log('Squadra pronta sulla porta', E.PORT || 8080, '-', agents().length, 'assistenti'); kick(); if (TG) telegram(); });
+server.listen(Number(E.PORT || 8080), () => { console.log('Squadra pronta sulla porta', E.PORT || 8080, '-', agents().length, 'assistenti'); kick(); resumeVideos(); if (TG) telegram(); });
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { running?.stop?.(); server.close(); setTimeout(() => process.exit(0), 9000).unref(); });
