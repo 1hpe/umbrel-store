@@ -34,6 +34,18 @@ const MCP_APPLY = {
   homeassistant: /^ha_config_set_(automation|script|scene|helper|dashboard)$/,
 };
 
+// The family planner: reading, and adding. Never changing, deleting, or the generic API bridge.
+export const YUVOMI = ['coordinatore', 'casa', 'salute'];
+const YUVOMI_READ = /^list_(tasks|upcoming_events)$/, YUVOMI_ADD = /^create_(task|event)$/;
+// True when the call brings in text written by others: a material or the web.
+export function outside(call, ctx) {
+  const { tool_name: tool, tool_input: i = {} } = call, home = path.join(ctx.root, ctx.agent);
+  if (tool === 'WebSearch' || tool === 'WebFetch') return true;
+  if (tool !== 'Read' && tool !== 'Grep') return false;
+  const rel = inside(home, path.resolve(call.cwd || home, i.file_path || i.path || home));
+  return rel !== null && (under(rel, 'materiali') || under(rel, '.lavorazione'));
+}
+
 export function decide(call, ctx) {
   const { tool_name: tool, tool_input: input = {} } = call;
   const { root, agent, phase } = ctx; // phase: web | materiali | studio | applica
@@ -92,6 +104,11 @@ export function decide(call, ctx) {
     if (phase !== 'studio' && MCP_READ[m[1]]?.test(m[2])) return yes;
     if (phase === 'applica' && MCP_APPLY[m[1]]?.test(m[2])) return yes;
   }
+  if (m && m[1] === 'yuvomi' && YUVOMI.includes(agent) && phase !== 'studio') {
+    if (YUVOMI_READ.test(m[2])) return yes;
+    // A text written by others must not fill the calendar by itself.
+    if (YUVOMI_ADD.test(m[2])) return phase === 'applica' || !ctx.external ? yes : no('In questo lavoro hai letto materiali o pagine web: per aggiungere in Yuvomi serve l\'approvazione. Descrivi cosa aggiungeresti, con data e ora, come proposta.');
+  }
   return no('Azione non consentita dalla dashboard. Scrivila come proposta.');
 }
 
@@ -109,9 +126,10 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
   let out;
   try {
     const call = JSON.parse(fs.readFileSync(0, 'utf8'));
-    const [, , root, agent, phase] = process.argv;
+    const [, , root, agent, phase, mark] = process.argv;
     if (!root || !agent || !phase) throw new Error('missing arguments');
-    const d = decide(call, { root, agent, phase });
+    const ctx = { root, agent, phase }, d = decide(call, { ...ctx, external: !mark || fs.existsSync(mark) });
+    if (d.allow && mark && outside(call, ctx)) fs.writeFileSync(mark, '');
     out = { permissionDecision: d.allow ? 'allow' : 'deny', permissionDecisionReason: d.why || 'Consentito' };
   } catch (e) {
     out = { permissionDecision: 'deny', permissionDecisionReason: 'Controllo permessi non riuscito: ' + e.message };

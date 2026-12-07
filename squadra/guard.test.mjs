@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { decide, publicUrl } from './guard.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'squadra-'));
@@ -74,6 +75,24 @@ test('server tools', () => {
   for (const t of ['mcp__unraid__system_shutdown', 'mcp__unraid__array_action', 'mcp__umbrel__uninstall_app', 'mcp__homeassistant__ha_config_remove_automation', 'mcp__homeassistant__ha_call_service', 'mcp__homeassistant__ha_config_set_yaml', 'mcp__homeassistant__ha_restart']) assert(!s(t, 'applica'), t);
   assert(!ok('mcp__unraid__get_array_status', {}));
   assert(!ok('Bash', { command: 'id' }, 'applica', 'sistemista'));
+});
+test('yuvomi: read and add, never more', () => {
+  const y = (t, phase = 'web', agent = 'casa', external = false) => decide({ tool_name: 'mcp__yuvomi__' + t, tool_input: {} }, { root, agent, phase, external }).allow;
+  for (const a of ['coordinatore', 'casa', 'salute']) for (const t of ['list_tasks', 'list_upcoming_events', 'create_task', 'create_event']) { assert(y(t, 'web', a), t); assert(y(t, 'materiali', a), t); assert(!y(t, 'studio', a), t); }
+  assert(!y('list_tasks', 'web', 'sistemista')); assert(!y('create_task', 'applica', 'finanze'));
+  for (const p of ['web', 'materiali']) { assert(y('list_tasks', p, 'casa', true)); assert(!y('create_task', p, 'casa', true)); assert(!y('create_event', p, 'casa', true)); }
+  assert(y('create_event', 'applica', 'casa', true));
+  for (const t of ['call_api_operation', 'list_api_operations', 'get_api_operation', 'add_shopping_item', 'list_shopping_items', 'update_task', 'delete_event', 'create_task_x']) assert(!y(t, 'applica'), t);
+});
+test('what comes from outside is remembered for the whole job', () => {
+  const run = (phase, mark, tool_name, tool_input = {}) => JSON.parse(spawnSync(process.execPath, [path.join(import.meta.dirname, 'guard.mjs'), root, 'casa', phase, ...(mark ? [mark] : [])], { input: JSON.stringify({ tool_name, tool_input, cwd: path.join(root, 'casa') }), encoding: 'utf8' }).stdout).hookSpecificOutput.permissionDecision;
+  const add = 'mcp__yuvomi__create_task';
+  for (const [i, [phase, tool, input]] of [['materiali', 'Read', { file_path: 'materiali/a.txt' }], ['materiali', 'Grep', { pattern: 'x', path: 'materiali' }], ['web', 'WebSearch', { query: 'x' }], ['web', 'WebFetch', { url: 'https://example.com' }]].entries()) {
+    const mark = path.join(root, 'segno' + i);
+    assert.equal(run(phase, mark, 'Read', { file_path: 'stato.md' }), 'allow'); assert.equal(run(phase, mark, add), 'allow');
+    assert.equal(run(phase, mark, tool, input), 'allow'); assert.equal(run(phase, mark, add), 'deny', tool); assert.equal(run('applica', mark, add), 'allow');
+  }
+  assert.equal(run('web', '', add), 'deny');
 });
 test('public addresses only', () => {
   assert(publicUrl('https://www.agenziaentrate.gov.it/portale/'));
