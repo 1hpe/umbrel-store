@@ -9,7 +9,7 @@ services:
       PROXY_AUTH_ADD: "false"
 
   web:
-    image: ghcr.io/1hpe/squadra:1.7.2@sha256:be4e5917b64874372c27ac717cbd689a6f5929457ed09b1c0b5ba5b4a45297fe
+    image: ghcr.io/1hpe/squadra:1.8.0@sha256:49b4cea977a2f1f1f93f5f2f3adb1b66cd632df2088917e1d4a0dca80addbd7b
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 15s
@@ -19,6 +19,8 @@ services:
       TZ: Europe/Rome
       SQUADRA_PASSWORD: ${APP_PASSWORD}
       WHISPER_URL: http://homelab-squadra_whisper_1:9000
+      # Videos from links, when the MeTube app is installed
+      SQUADRA_METUBE: http://metube_metube_1:8081
       # Set on the Umbrel only (custom environment of "web"), never in this repo:
       # CLAUDE_CODE_OAUTH_TOKEN, SQUADRA_NOME, SQUADRA_DOMINIO, SQUADRA_CORNICI,
       # SQUADRA_HA_MCP, SQUADRA_HA_TOKEN, SQUADRA_UNRAID_MCP, SQUADRA_UMBREL_MCP, SQUADRA_UMBREL_TOKEN, SQUADRA_TELEGRAM_TOKEN,
