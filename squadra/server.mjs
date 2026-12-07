@@ -752,7 +752,7 @@ const server = http.createServer(async (req, res) => {
       return send({ ok: true });
     }
     if (!logged(req)) throw new Bad(401, 'Devi entrare.');
-    if (u.pathname === '/api/squadra') { const l = inboxFiles(); return send({ assistenti: agents(), log: activity(), claude: aiReady('claude'), pausa: Date.now() < pause.fino ? new Date(pause.fino).toISOString() : undefined, trascrizione: !!WHISPER, inbox: { tutti: l.length, scegli: l.filter(f => f.stato === 'da scegliere').length } }); }
+    if (u.pathname === '/api/squadra') { const l = inboxFiles(); return send({ nome: E.SQUADRA_NOME?.trim().split(/\s+/)[0], assistenti: agents(), log: activity(), claude: aiReady('claude'), pausa: Date.now() < pause.fino ? new Date(pause.fino).toISOString() : undefined, trascrizione: !!WHISPER, inbox: { tutti: l.length, scegli: l.filter(f => f.stato === 'da scegliere').length } }); }
 
     if (seg[1] === 'ai') {
       const l = aiConf().locale;

@@ -1,5 +1,13 @@
 'use strict';
-const app = document.getElementById('app'), avviso = document.getElementById('avviso');
+const $ = id => document.getElementById(id), app = $('app'), avviso = $('avviso'), menu = $('menu'), capsula = $('capsula');
+
+// Theme: as the system, or the one chosen here. Storage can be closed inside another site's frame.
+const THEMES = { auto: 'Tema automatico', light: 'Tema chiaro', dark: 'Tema scuro' }, night = matchMedia('(prefers-color-scheme: dark)');
+let theme = 'auto'; try { const t = localStorage.getItem('squadra-tema'); if (Object.hasOwn(THEMES, t)) theme = t; } catch { /* closed */ }
+const paint = () => { const t = theme === 'auto' ? night.matches ? 'dark' : 'light' : theme; document.documentElement.dataset.theme = t; document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#191816' : '#f5f3ed'; };
+const nextTheme = () => { const k = Object.keys(THEMES); theme = k[(k.indexOf(theme) + 1) % k.length]; try { localStorage.setItem('squadra-tema', theme); } catch { /* closed */ } menuSeen = ''; paint(); };
+night.addEventListener('change', paint); paint();
+
 const h = (tag, at = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(at)) {
@@ -26,7 +34,7 @@ async function api(url, method = 'GET', data) {
 const act = fn => async ev => {
   const b = ev?.currentTarget?.tagName === 'BUTTON' ? ev.currentTarget : ev?.submitter; ev?.preventDefault?.();
   if (b) b.disabled = true;
-  try { await fn(ev); } catch (e) { if (e.message) say(e.message); } finally { if (b) b.disabled = false; }
+  try { await fn(ev); } catch (e) { if (e.message) say(e.message); } finally { age = 9; if (b) b.disabled = false; }
 };
 const when = d => { const t = new Date(d), g = t.toDateString() === new Date().toDateString(); return t.toLocaleString('it-IT', g ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 const size = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
@@ -64,7 +72,7 @@ function md(src) {
   return o;
 }
 
-// Each assistant has an icon and a colour. The colours stay between teal and pink, so they look like one family.
+// Each assistant has an icon and a colour.
 const ICONS = {
   coordinatore: '<circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5V12M12 12l-5.5 4.8M12 12l5.5 4.8"/>',
   sistemista: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
@@ -77,20 +85,69 @@ const ICONS = {
   insegnante: '<path d="M12 6.500C10 5 7 4.500 3 4.500v14c4 0 7 .5 9 2 2-1.500 5-2 9-2v-14c-4 0-7 .5-9 2zM12 6.500v14"/>',
   consigliere: '<circle cx="12" cy="12" r="9"/><path d="m15.500 8.500-2 5-5 2 2-5z"/>',
   cinema: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M16 5v14M3 9.700h5M3 14.300h5M16 9.700h5M16 14.300h5"/>',
+  _home: '<rect x="3.500" y="3.500" width="7" height="9" rx="1.500"/><rect x="13.500" y="3.500" width="7" height="5" rx="1.500"/><rect x="13.500" y="11.500" width="7" height="9" rx="1.500"/><rect x="3.500" y="15.500" width="7" height="5" rx="1.500"/>',
+  _team: '<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-3.600 2.900-6 6.500-6s6.500 2.400 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.600c2.100.8 3.500 2.700 3.500 5.400"/>',
+  _ai: '<path d="M11 4l1.900 5.100L18 11l-5.100 1.900L11 18l-1.900-5.100L4 11l5.100-1.900zM19 16v5M16.500 18.500h5"/>',
+  _cestino: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+  _altro: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+  _piu: '<path d="M12 5v14M5 12h14"/>',
+  _chiudi: '<path d="M6 6l12 12M18 6 6 18"/>',
+  _fuori: '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',
+  _bene: '<path d="m5 12.500 4.500 4.500L19 7.500"/>',
+  _mano: '<path d="M12 3a9 9 0 1 0 9 9M12 7v5l3 2M17 3v5h5"/>',
+  _ora: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+  _freccia: '<path d="m9 5 7 7-7 7"/>',
+  auto: '<circle cx="12" cy="12" r="8.500"/><path d="M12 3.500v17a8.500 8.500 0 0 0 0-17z" fill="currentColor"/>',
+  light: '<circle cx="12" cy="12" r="4"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M18.700 5.300l-1.400 1.400M6.700 17.300l-1.400 1.400"/>',
+  dark: '<path d="M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z"/>',
   _inbox: '<path d="M3 13 6 5h12l3 8v6H3zM3 13h5.500a3.500 3.500 0 0 0 7 0H21"/>',
 };
 const svg = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
 const icon = id => Object.hasOwn(ICONS, id) ? h('span', { className: 'ico', html: svg(ICONS[id]) }) : h('span', { className: 'ico' }, id[0].toUpperCase());
-// Known assistants have a fixed place, so a new one does not change the colour of the others.
-const hue = id => { const k = Object.keys(ICONS).indexOf(id), n = k < 0 ? [...id].reduce((a, c) => a * 31 + c.charCodeAt(0) >>> 0, 7) % 97 : k; return '--c:hsl(' + Math.round(172 + (n * .618034 % 1) * 156) + ' 82% 74%)'; };
+const draw1 = (id, cls) => { const t = h('template', { html: svg(ICONS[id]) }).content.firstChild; if (cls) t.setAttribute('class', cls); return t; };
+const HUES = { coordinatore: 'overview', sistemista: 'info', consigliere: 'neutral', casa: 'kitchen', salute: 'health', insegnante: 'time', cinema: 'people', commercialista: 'money', finanze: 'work', avvocato: 'records', carriera: 'amber', _inbox: 'overview', _home: 'overview', _ai: 'info', _cestino: 'neutral', _mano: 'amber', _bene: 'work', _ora: 'time', _team: 'overview' };
+const hue = id => '--c:var(--f-' + (Object.hasOwn(HUES, id) ? HUES[id] : ['time', 'work', 'kitchen', 'money', 'people', 'health', 'records'][[...id].reduce((a, c) => a * 31 + c.charCodeAt(0) >>> 0, 7) % 7]) + ')';
+const seal = id => { const i = icon(id); i.style.cssText = hue(id); return i; };
+const heading = (id, t, ...more) => h('div', { className: 'testata' }, seal(id), h('h1', {}, t), more);
+const count = n => n > 0 && h('span', { className: 'conta' }, n > 99 ? '99+' : n);
 
-let showDone = false, timer, goal = '', allLog = false, seen = '', tab = 'lavori', opened = new Set(), drafts = {}, wheel = 0;
+let showDone = false, timer, goal = '', allLog = false, seen = '', tab = 'lavori', opened = new Set(), drafts = {}, wheel = 0, age = 9, team, menuSeen = '', compose = false, write = null;
 const route = () => decodeURIComponent(location.hash.slice(1));
-const loop = fn => { clearTimeout(timer); const me = ++wheel; const go = async () => { if (me !== wheel) return; if (!document.hidden || !seen) try { await fn(); } catch (e) { if (e.message) say(e.message); } if (me === wheel) timer = setTimeout(go, 3000); }; return go(); };
+const loop = fn => { clearTimeout(timer); const me = ++wheel; const go = async () => { if (me !== wheel) return; if (!document.hidden || !seen) try { await fn(); if (me === wheel && route() && ++age > 4) { age = 0; const d = await api('/api/squadra'); if (me === wheel) shell(d); } } catch (e) { if (e.message) say(e.message); } if (me === wheel) timer = setTimeout(go, 3000); }; return go(); };
+
+// ---------- menu ----------
+const GROUPS = [['Casa e famiglia', ['casa', 'salute', 'insegnante', 'cinema']], ['Soldi e lavoro', ['commercialista', 'finanze', 'avvocato', 'carriera']], ['Regia', ['coordinatore', 'consigliere', 'sistemista']]];
+const grouped = () => [...GROUPS.map(([t, ids]) => [t, ids.map(id => team.assistenti.find(a => a.id === id)).filter(Boolean)]), ['Altri', team.assistenti.filter(a => !GROUPS.some(g => g[1].includes(a.id)))]].filter(g => g[1].length);
+const item = (id, t, n, live) => h('a', { className: 'voce', href: '#' + (id === '_home' ? '' : encodeURIComponent(id)), style: hue(id), 'data-m': id, 'aria-current': (route() || '_home') === id && 'page' }, icon(id), h('span', { className: 'testo' }, t), live && h('span', { className: 'vivo-punto', role: 'img', 'aria-label': 'al lavoro' }), count(n));
+const people = () => grouped().map(([t, l]) => [h('p', { className: 'sopra-titolo' }, t), l.map(a => item(a.id, a.nome, a.daApprovare + a.errori, a.alLavoro))]);
+const tools = () => { const b = h('button', { className: 'voce', style: hue('_cestino'), 'data-m': 'tema', onclick: () => { nextTheme(); b.replaceChildren(icon(theme), h('span', { className: 'testo' }, THEMES[theme])); } }, icon(theme), h('span', { className: 'testo' }, THEMES[theme]));
+  return [item('_ai', 'AI'), item('_cestino', 'Cestino'), b, window !== top && h('button', { className: 'voce', style: hue('_cestino'), onclick: () => open(location.href, '_blank', 'noopener') }, icon('_fuori'), h('span', { className: 'testo' }, 'A tutto schermo'))]; };
+function sheet(title, ...kids) {
+  const d = h('dialog', { 'aria-label': title, onclose: () => d.remove(), onclick: e => { if (e.target === d || e.target.closest('a')) d.close(); } }, h('div', { className: 'capo-foglia' }, h('h2', {}, title), h('button', { className: 'tondo', 'aria-label': 'Chiudi', onclick: () => d.close() }, draw1('_chiudi'))), kids);
+  document.body.append(d); d.showModal();
+}
+// From an assistant's page it goes to the text box, from elsewhere it asks who first.
+function newJob() {
+  if (write) return write();
+  if (!team) return;
+  sheet('A chi affidi il lavoro?', h('div', { onclick: e => { if (e.target.closest('a')) compose = true; } }, people()));
+}
+function shell(d) {
+  if (d) team = d; if (!team) return;
+  const r = route() || '_home', s = JSON.stringify([r, team.inbox, team.assistenti.map(a => [a.id, a.daApprovare, a.errori, a.alLavoro])]);
+  if (s === menuSeen) return; menuSeen = s;
+  const at = document.activeElement?.dataset?.m, y = menu.querySelector('.voci')?.scrollTop || 0, wait = team.assistenti.reduce((n, a) => n + a.daApprovare + a.errori, 0);
+  menu.replaceChildren(h('div', { className: 'marca' }, h('img', { src: '/icon.svg', alt: '' }), 'Squadra'), h('div', { className: 'voci' }, item('_home', 'Panoramica'), item('_inbox', 'Inbox', team.inbox.tutti), people()), h('div', { className: 'fondo' }, tools()));
+  menu.querySelector('.voci').scrollTop = y;
+  const here = r[0] !== '_', cap = (id, t, n, on, at1) => h(at1.href ? 'a' : 'button', { ...at1, 'data-m': 'c' + id, 'aria-current': on && 'page' }, draw1(id), t, count(n));
+  capsula.replaceChildren(cap('_home', 'Panoramica', 0, r === '_home', { href: '#' }), cap('_inbox', 'Inbox', team.inbox.tutti, r === '_inbox', { href: '#_inbox' }), cap('_team', 'Squadra', wait, here, { onclick: () => sheet('Squadra', people()) }),
+    cap('_altro', 'Altro', 0, r === '_ai' || r === '_cestino', { onclick: () => sheet('Altro', tools()) }), h('button', { className: 'piu', 'data-m': 'piu', 'aria-label': 'Nuovo lavoro', onclick: newJob }, draw1('_piu')));
+  if (at) document.querySelector('nav [data-m="' + CSS.escape(at) + '"]')?.focus({ preventScroll: true });
+}
 
 const AI = { claude: 'Claude', gemini: 'Gemini', locale: 'AI locale' };
 function login() {
-  clearTimeout(timer); wheel++; seen = '';
+  clearTimeout(timer); wheel++; seen = menuSeen = ''; team = write = null; document.body.className = 'fuori'; document.querySelector('dialog')?.close();
   const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true, 'aria-label': 'Password', placeholder: 'Password' });
   app.replaceChildren(h('div', { className: 'entra' }, h('img', { src: '/icon.svg', alt: '' }), h('h1', {}, 'Squadra'),
     h('p', { className: 'soft' }, 'La password è su Umbrel: apri l\'app Squadra e guarda le credenziali.'),
@@ -109,22 +166,29 @@ function home() {
     h('span', { className: 'segni' }, a.alLavoro && tag('in corso', a.attivita || 'Al lavoro'), a.daApprovare > 0 && tag('da approvare', a.daApprovare + ' da approvare'), a.coda > 0 && tag('in coda', a.coda + ' in coda'),
       a.errori > 0 && tag('errore', a.errori === 1 ? '1 errore' : a.errori + ' errori'), a.nuovi > 0 && tag('', a.nuovi === 1 ? '1 materiale nuovo' : a.nuovi + ' materiali nuovi'),
       !(a.alLavoro || a.daApprovare || a.coda || a.errori || a.nuovi) && tag('', 'Libero'))), '/api/a/' + encodeURIComponent(a.id) + '/materiali', a.nome);
+  // What waits for the user comes first.
+  const todo = d => {
+    const some = (n, one, many) => n > 0 && (n === 1 ? '1 ' + one : n + ' ' + many), line = (id, t, what) => h('li', {}, h('button', { 'data-id': 'eroe-' + id, onclick: () => open1(id) }, seal(id), h('span', { className: 'cosa' }, h('strong', {}, t), h('span', { className: 'soft' }, what.filter(Boolean).join(' · '))), draw1('_freccia', 'freccia')));
+    const l = [...d.assistenti.filter(a => a.daApprovare || a.errori).map(a => line(a.id, a.nome, [some(a.daApprovare, 'proposta da approvare', 'proposte da approvare'), some(a.errori, 'errore', 'errori')])), ...(d.inbox.scegli > 0 ? [line('_inbox', 'Inbox', [some(d.inbox.scegli, 'file da assegnare', 'file da assegnare')])] : [])];
+    const live = d.assistenti.filter(a => a.alLavoro).map(a => a.nome);
+    return h('section', { className: 'eroe' }, h('h2', { className: 'titolo-scheda' }, seal(l.length ? '_mano' : '_bene'), l.length ? 'Tocca a te' : 'Niente ti aspetta'), l.length ? h('ul', { className: 'righe' }, l) : h('p', { className: 'soft' }, live.length ? 'Al lavoro: ' + live.join(', ') + '.' : 'La squadra è libera.'));
+  };
   return loop(async () => {
-    const d = await api('/api/squadra'), s = JSON.stringify(d);
-    if (s === seen || over) return; seen = s;
-    const n = d.assistenti.reduce((a, x) => a + x.daApprovare, 0), focus = document.activeElement?.dataset?.id, top0 = box.querySelector('.log ul')?.scrollTop || 0;
+    const d = await api('/api/squadra'), t = new Date(), s = JSON.stringify([d, t.toDateString(), t.getHours()]); if (route()) return;
+    shell(d); if (s === seen || over) return; seen = s;
+    const focus = document.activeElement?.dataset?.id, top0 = box.querySelector('.log ul')?.scrollTop || 0, hour = t.getHours();
     const name = id => d.assistenti.find(a => a.id === id)?.nome || id;
-    const log = h('section', { className: 'foglio log' + (allLog ? ' tutto' : ''), 'aria-label': 'Attività' }, h('h2', {}, 'Attività'),
-      d.log.length ? h('ul', {}, d.log.map(j => h('li', {}, h('button', { className: j.stato === 'in corso' ? 'ora' : '', style: hue(j.agente), 'data-id': j.id, onclick: () => open1(j.agente, j.id) }, icon(j.agente),
+    const log = h('section', { className: 'foglio log' + (allLog ? ' tutto' : ''), 'aria-label': 'Attività' }, h('h2', { className: 'titolo-scheda' }, seal('_ora'), 'Attività'),
+      d.log.length ? h('ul', { className: 'righe' }, d.log.map(j => h('li', {}, h('button', { className: j.stato === 'in corso' ? 'ora' : '', style: hue(j.agente), 'data-id': j.id, onclick: () => open1(j.agente, j.id) }, icon(j.agente),
         h('span', { className: 'cosa' }, h('span', { className: 'chi' }, h('strong', {}, name(j.agente)), h('time', {}, when(j.ora))), h('span', { className: 'titolo' }, j.titolo), tag(j.stato, j.stato === 'in corso' ? j.attivita || 'Al lavoro' : j.stato), j.ia && h('span', { className: 'ia' }, j.ia))))))
         : h('p', { className: 'soft' }, 'Ancora nessuna attività.'),
       d.log.length > 3 && h('button', { className: 'altro', 'data-id': 'altro', onclick: e => { allLog = !allLog; e.target.closest('.log').classList.toggle('tutto', allLog); e.target.textContent = allLog ? 'Mostra meno' : 'Mostra tutte'; } }, allLog ? 'Mostra meno' : 'Mostra tutte'));
     box.replaceChildren(...[
-      h('div', { className: 'testata' }, h('img', { className: 'logo', src: '/icon.svg', alt: '' }), h('h1', {}, 'Squadra'), h('span', { className: 'spazio' }), n ? tag('da approvare', n === 1 ? '1 proposta da approvare' : n + ' proposte da approvare') : null, d.inbox.scegli > 0 && tag('da scegliere', d.inbox.scegli + ' da scegliere'),
-        target(h('button', { className: 'pieno', 'data-id': '_inbox', onclick: () => open1('_inbox') }, d.inbox.tutti ? `Inbox (${d.inbox.tutti})` : 'Inbox'), '/api/inbox', 'Inbox'), h('button', { 'data-id': '_ai', onclick: () => open1('_ai') }, 'AI'), h('button', { 'data-id': '_cestino', onclick: () => open1('_cestino') }, 'Cestino'), window !== top && h('button', { onclick: () => open(location.href, '_blank', 'noopener') }, 'Apri a tutto schermo')),
+      h('div', { className: 'saluto' }, h('div', {}, h('p', { className: 'sopra-titolo' }, t.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })), h('h1', {}, (hour < 5 || hour > 17 ? 'Buonasera' : hour < 13 ? 'Buongiorno' : 'Buon pomeriggio') + (d.nome ? ', ' + d.nome : ''))),
+        target(h('button', { className: 'solo-largo', 'data-id': '_inbox', onclick: () => open1('_inbox') }, draw1('_inbox'), 'Inbox'), '/api/inbox', 'Inbox'), h('button', { className: 'pieno solo-largo', 'data-id': '_nuovo', onclick: newJob }, draw1('_piu'), 'Nuovo lavoro')),
       d.pausa && h('div', { className: 'allerta' }, 'Claude ha finito i token. Lavorano le AI di riserva, dove ci sono. Riprovo con Claude dopo le ' + when(d.pausa) + '.'),
       !d.claude && h('div', { className: 'allerta' }, 'Claude non è ancora collegato. Aggiungi CLAUDE_CODE_OAUTH_TOKEN nelle impostazioni dell\'app su Umbrel.'),
-      h('div', { className: 'piano' }, h('div', {}, d.assistenti.length ? [h('p', { className: 'soft solo-mouse' }, 'Trascina i file su un assistente: finiscono nei suoi materiali.'), h('div', { className: 'griglia' }, d.assistenti.map(card))] : h('p', {}, 'Nessun assistente trovato nella cartella Squadra.')), log)].filter(Boolean));
+      todo(d), h('div', { className: 'piano' }, h('div', {}, d.assistenti.length ? [h('div', { className: 'capitolo' }, h('h2', {}, 'Assistenti'), h('span', { className: 'soft solo-mouse' }, 'Trascina i file su un assistente: finiscono nei suoi materiali.')), h('div', { className: 'griglia' }, grouped().flatMap(g => g[1]).map(card))] : h('p', {}, 'Nessun assistente trovato nella cartella Squadra.')), log)].filter(Boolean));
     const ul = box.querySelector('.log ul'); if (ul) ul.scrollTop = top0;
     if (focus) box.querySelector(`[data-id="${focus}"]`)?.focus({ preventScroll: true });
   });
@@ -200,12 +264,12 @@ function trash() {
   const back = ids => act(async () => { const r = await api('/api/cestino/ripristina', 'POST', { nomi: ids() }); p.stop(); say(r.fatti === 1 ? 'Ripristinata 1 riga.' : 'Ripristinate ' + r.fatti + ' righe.'); await refresh(true); });
   const draw = () => {
     const all = d.righe.map(x => x.id);
-    box.replaceChildren(h('div', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('span', { className: 'soft' }, 'Ogni riga si cancella per sempre 30 giorni dopo l\'eliminazione.'), h('span', { className: 'spazio' }), p.open(all)),
+    box.replaceChildren(h('div', { className: 'foglio' }, h('div', { className: 'riga sopra-lista' }, h('span', { className: 'soft' }, 'Ogni riga si cancella per sempre 30 giorni dopo l\'eliminazione.'), h('span', { className: 'spazio' }), p.open(all)),
       all.length ? h('ul', { className: 'file' }, d.righe.map(x => h('li', {}, p.box(x.id, x.nome), h('span', { className: 'nome' }, x.nome.replace(/\.album$/i, ''), h('span', { className: 'soft' }, where(x) + ' · fino al ' + new Date(x.scade).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }))),
         !p.on && h('button', { onclick: back(() => [x.id]) }, 'Ripristina')))) : h('p', { className: 'soft' }, 'Cestino vuoto.')), p.bar(all, h('button', { className: 'pieno', onclick: back(() => [...p.set]) }, 'Ripristina')) || '');
   };
   const refresh = async force => { const x = await api('/api/cestino'), s = JSON.stringify(x); if (s === seen && !force) return; seen = s; d = x; draw(); };
-  app.replaceChildren(h('div', { className: 'testata' }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), h('h1', {}, 'Cestino')), box);
+  app.replaceChildren(heading('_cestino', 'Cestino'), box);
   return loop(() => refresh(false));
 }
 
@@ -214,7 +278,7 @@ function inbox() {
   const t = h('textarea', { placeholder: 'Incolla un link o un testo', 'aria-label': 'Link o testo', value: drafts.inbox || '', oninput: e => { drafts.inbox = e.target.value; } });
   const upload = async files => { if (busy || !files.length) return; busy = true; await sendFiles(U, files, bodyEl); busy = false; await refresh(true).catch(() => {}); };
   bodyEl.append(dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); t.value = drafts.inbox = ''; say('Salvato nell\'inbox.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'spazio' }), h('button', {}, 'Salva'))), list, tele);
-  app.replaceChildren(h('div', { className: 'testata' }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), icon('_inbox'), h('h1', {}, 'Inbox')), bodyEl);
+  app.replaceChildren(heading('_inbox', 'Inbox'), bodyEl);
   const name = id => d.assistenti.find(a => a.id === id)?.nome || id;
   const move = (f, assistente, progetto) => act(async () => { await api(U + '/sposta', 'POST', { nome: f.nome, assistente, progetto }); say('Spostato: ' + name(assistente) + '.'); await refresh(true); });
   const url = f => x => U + '/file?p=' + encodeURIComponent(f.nome + x);
@@ -228,11 +292,11 @@ function inbox() {
   };
   const draw = () => {
     const b = d.telegram, all = d.file.filter(f => f.stato !== 'in corso').map(f => f.nome), can = d.file.some(f => f.pronto && f.stato !== 'in corso');
-    list.replaceChildren(h('div', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('span', { className: 'soft' }, `Il Coordinatore smista ogni ${d.ogni} minuti.`), h('span', { className: 'spazio' }), p.open(all),
+    list.replaceChildren(h('div', { className: 'foglio' }, h('div', { className: 'riga sopra-lista' }, h('span', { className: 'soft' }, `Il Coordinatore smista ogni ${d.ogni} minuti.`), h('span', { className: 'spazio' }), p.open(all),
       !p.on && can && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/smista', 'POST', {}); say(r.avviati ? 'Smistamento avviato.' : 'Niente da smistare ora.'); await refresh(true); }) }, 'Smista ora')),
       d.file.length ? h('ul', { className: 'file' }, d.file.map(row)) : h('p', { className: 'soft' }, 'Inbox vuota. Puoi copiare i file anche in Z:\\Squadra\\_inbox.')), p.bar(all, trashButton(p, { cosa: 'inbox' }, () => refresh(true))) || '');
     tele.replaceChildren(h('div', { className: 'foglio' }, h('h2', {}, 'Telegram'), !b ? h('p', { className: 'soft' }, 'Non collegato. Crea un bot con @BotFather e aggiungi SQUADRA_TELEGRAM_TOKEN nelle impostazioni dell\'app su Umbrel.')
-      : b.errore ? h('p', { className: 'segno male', style: 'white-space:normal;border-radius:8px;padding:8px 12px' }, b.errore)
+      : b.errore ? h('p', { className: 'guasto' }, b.errore)
       : b.collegato ? h('p', { className: 'soft' }, `Collegato: inoltra quello che vuoi a @${b.bot}. File fino a 20 MB.`)
       : b.link ? [h('p', {}, 'Apri il bot dal tuo telefono e premi Avvia. Da quel momento ascolta solo te.'), h('button', { className: 'pieno', onclick: () => open(b.link, '_blank', 'noopener') }, 'Collega Telegram')] : h('p', { className: 'soft' }, 'Mi collego a Telegram…')));
   };
@@ -241,7 +305,7 @@ function inbox() {
 
 function models() {
   const U = '/api/ai', box = h('div'); let busy = false;
-  app.replaceChildren(h('div', { className: 'testata' }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), h('h1', {}, 'AI')), box);
+  app.replaceChildren(heading('_ai', 'AI'), box);
   const refresh = async force => {
     if (busy && !force) return;
     const d = await api(U), s = JSON.stringify(d);
@@ -268,17 +332,19 @@ function models() {
 function person(id) {
   const U = '/api/a/' + encodeURIComponent(id); let d, busy = false, note; const p = picker(() => draw());
   const nome = id[0].toUpperCase() + id.slice(1).replace(/-/g, ' ');
-  const bodyEl = h('div'), bar = h('div', { className: 'schede', role: 'tablist' });
-  app.replaceChildren(h('div', { className: 'testata', style: hue(id) }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), icon(id), h('h1', {}, nome)), bar, bodyEl);
+  const bodyEl = h('div'), bar = h('div', { role: 'tablist' });
+  app.replaceChildren(heading(id, nome), h('div', { className: 'schede' }, bar), bodyEl);
+  write = () => { if (!d) return; tab = 'lavori'; note = null; p.stop(); tabs(); draw(); const t = bodyEl.querySelector('textarea'); t?.focus({ preventScroll: true }); scrollTo({ top: 0 }); };
   const tabs = () => bar.replaceChildren(...[['lavori', 'Lavori'], ['materiali', 'Materiali'], ['risultati', 'Risultati'], ['quaderno', 'Quaderno']].map(([k, t]) => {
     const n = k === 'lavori' ? d.lavori.filter(j => j.stato === 'da approvare').length : k === 'materiali' ? d.materiali.filter(m => m.stato === 'nuovo').length : 0;
-    return h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; note = null; p.stop(); tabs(); draw(); } }, n ? `${t} (${n})` : t);
+    return h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; note = null; p.stop(); tabs(); draw(); } }, t, count(n));
   }));
   const refresh = async force => {
     const x = await api(U), s = JSON.stringify(x);
     if (s === seen && !force) return; seen = s; d = x; tabs();
     if (tab !== 'quaderno' || !note) draw();
     if (goal) { bodyEl.querySelectorAll('details.lavoro')[d.lavori.findIndex(j => j.id === goal)]?.scrollIntoView({ block: 'start' }); goal = ''; }
+    if (compose) { compose = false; write(); }
   };
   const fileUrl = p => U + '/file?p=' + encodeURIComponent(p);
   const draft = (k, at) => h('textarea', { ...at, value: drafts[k] || '', 'data-k': k, oninput: e => { drafts[k] = e.target.value; } });
@@ -292,19 +358,19 @@ function person(id) {
       const j = await api(U + '/lavori', 'POST', { testo: t.value, modo: drafts.modo || 'web', modello: drafts.modello || 'veloce', ia: drafts[id + ':ia'] || undefined }); drafts[id + ':nuovo'] = ''; opened.add(j.id); await refresh(true);
     }) }, t, h('div', { className: 'riga' }, radio('modo', [['web', 'Cerca sul web'], ['materiali', 'Usa i materiali']]), radio('modello', [['veloce', 'Veloce'], ['approfondito', 'Approfondito']]),
       d.ai.pronte.length > 1 && h('select', { 'aria-label': 'AI per questo lavoro', onchange: e => { drafts[id + ':ia'] = e.target.value; } }, [['', 'AI: ' + AI[d.ai.ai]], ...d.ai.pronte.filter(x => x !== d.ai.ai).map(x => [x, 'Solo stavolta: ' + AI[x]])].map(([v, t]) => h('option', { value: v, selected: (drafts[id + ':ia'] || '') === v }, t))), h('span', { className: 'spazio' }), h('button', { className: 'pieno' }, 'Affida il lavoro'))),
-      free.length > 0 && !p.on && h('div', { className: 'riga', style: 'margin:0 0 10px' }, h('span', { className: 'spazio' }), p.open(free)),
-      d.lavori.length ? d.lavori.map(p.on ? j => h('label', { className: 'lavoro scegli' }, p.box(j.id, j.messaggi[0].testo.slice(0, 80), busyJob(j)), h('span', { className: 'titolo' }, j.messaggi[0].testo), tag(j.stato)) : job) : h('p', { className: 'soft' }, 'Nessun lavoro per ora.'),
+      d.lavori.length > 0 && h('div', { className: 'gruppo' }, h('h2', {}, 'Lavori · ' + d.lavori.length), h('span', { className: 'spazio' }), p.open(free)),
+      d.lavori.length ? h('div', { className: 'lista' }, d.lavori.map(p.on ? j => h('label', { className: 'lavoro scegli' }, p.box(j.id, j.messaggi[0].testo.slice(0, 80), busyJob(j)), h('span', { className: 'nome' }, h('span', { className: 'titolo' }, j.messaggi[0].testo), h('span', { className: 'soft' }, when(j.aggiornato))), tag(j.stato)) : job)) : h('p', { className: 'soft' }, 'Nessun lavoro per ora.'),
       p.bar(free, trashButton(p, { cosa: 'lavori', agente: id }, () => refresh(true)))];
   }
   function job(j) {
     const act1 = a => act(async () => { await api(`/api/lavori/${j.id}/${a}`, 'POST', {}); await refresh(true); });
     const live = j.stato === 'in corso' || j.stato === 'in coda', k = 'r:' + j.id, box = !live && draft(k, { placeholder: j.stato === 'da approvare' ? 'Oppure chiedi una modifica' : 'Rispondi o chiedi altro', 'aria-label': 'Risposta' });
     return h('details', { className: 'lavoro', open: opened.has(j.id), ontoggle: e => { e.target.open ? opened.add(j.id) : opened.delete(j.id); } },
-      h('summary', {}, h('span', { className: 'titolo' }, j.messaggi[0].testo), tag(j.stato, j.stato === 'in corso' ? j.attivita || 'Al lavoro' : j.stato)),
+      h('summary', {}, h('span', { className: 'nome' }, h('span', { className: 'titolo' }, j.messaggi[0].testo), h('span', { className: 'soft' }, when(j.aggiornato))), tag(j.stato, j.stato === 'in corso' ? j.attivita || 'Al lavoro' : j.stato), draw1('_freccia', 'freccia')),
       h('div', { className: 'dentro' }, j.messaggi.slice(0).map((m, i) => m.da === 'tu' ? (i || m.testo.length > 70) && h('div', { className: 'msg tu' }, m.testo) : [m.ia && h('p', { className: 'soft', style: 'margin:0 0 2px' }, 'Risposta di ' + m.ia + ': controllala con più attenzione.'), h('div', { className: 'msg', html: md(m.testo) })]),
-        j.errore && h('p', { className: 'segno male', style: 'white-space:normal;border-radius:8px;padding:8px 12px' }, j.errore),
+        j.errore && h('p', { className: 'guasto' }, j.errore),
         j.stato === 'da approvare' && h('div', { className: 'approva' }, h('p', {}, 'Vuoi che applichi questa proposta?'), h('div', { className: 'riga' }, h('button', { className: 'pieno', onclick: act1('approva') }, 'Approva'), h('button', { onclick: act1('scarta') }, 'Scarta'))),
-        live ? h('button', { onclick: act1('ferma') }, 'Ferma') : h('form', { onsubmit: act(async () => { await api(`/api/lavori/${j.id}/rispondi`, 'POST', { testo: box.value }); drafts[k] = ''; await refresh(true); }) }, box, h('div', { className: 'riga' }, h('span', { className: 'soft' }, 'Aggiornato ' + when(j.aggiornato)), h('span', { className: 'spazio' }), h('button', {}, 'Invia')))));
+        live ? h('button', { onclick: act1('ferma') }, 'Ferma') : h('form', { onsubmit: act(async () => { await api(`/api/lavori/${j.id}/rispondi`, 'POST', { testo: box.value }); drafts[k] = ''; await refresh(true); }) }, box, h('div', { className: 'riga' }, h('span', { className: 'spazio' }), h('button', {}, 'Invia')))));
   }
   const upload = async files => {
     if (busy || !files.length) return; busy = true;
@@ -327,11 +393,10 @@ function person(id) {
       chosen(done).length > 0 && markAs(() => chosen(done), 'nuovo', 'Da studiare'), trashButton(p, { cosa: 'materiali', agente: id }, () => refresh(true))];
     const bar = p.bar(all); // drops what is no longer there before the buttons are made
     return [dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); drafts[id + ':nota'] = ''; say('Salvato nei materiali.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'soft' }, 'Dei link salvo il testo della pagina.'), h('span', { className: 'spazio' }), h('button', {}, 'Salva'))),
-      all.length > 0 && !p.on && h('div', { className: 'riga', style: 'margin:0 0 10px' }, h('span', { className: 'spazio' }), p.open(all)),
-      yours.length > 0 && h('section', { className: 'foglio' }, h('h2', {}, 'Tocca a te (' + yours.length + ')'), h('ul', { className: 'file' }, yours.map(row))),
-      h('section', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('h2', { style: 'margin:0' }, 'Da studiare (' + todo.length + ')'), h('span', { className: 'spazio' }), fresh > 0 && !p.on && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/studia', 'POST', {}); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, 'Studia tutti ora')),
-        todo.length ? [h('p', { className: 'soft' }, 'Altrimenti li studia di notte, un po\' alla volta.'), h('ul', { className: 'file' }, todo.map(row))] : h('p', { className: 'soft' }, 'Niente da studiare. Puoi mettere i file anche in Z:\\Squadra\\' + id + '\\materiali.')),
-      done.length > 0 && h('section', { className: 'foglio' }, h('button', { className: 'apri', 'aria-expanded': String(showDone), onclick: () => { showDone = !showDone; draw(); } }, 'Fatti (' + done.length + ')', h('span', { 'aria-hidden': 'true' }, showDone ? '▾' : '▸')), showDone && h('ul', { className: 'file' }, done.map(row))),
+      yours.length > 0 && [h('div', { className: 'gruppo' }, h('h2', {}, 'Tocca a te · ' + yours.length), h('span', { className: 'spazio' }), p.open(all)), h('section', { className: 'foglio' }, h('ul', { className: 'file' }, yours.map(row)))],
+      h('div', { className: 'gruppo' }, h('h2', {}, 'Da studiare · ' + todo.length), h('span', { className: 'spazio' }), !yours.length && p.open(all), fresh > 0 && !p.on && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/studia', 'POST', {}); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, 'Studia tutti ora')),
+      h('section', { className: 'foglio' }, todo.length ? [h('p', { className: 'soft' }, 'Altrimenti li studia di notte, un po\' alla volta.'), h('ul', { className: 'file' }, todo.map(row))] : h('p', { className: 'soft', style: 'margin:0' }, 'Niente da studiare. Puoi mettere i file anche in Z:\\Squadra\\' + id + '\\materiali.')),
+      done.length > 0 && [h('button', { className: 'apri', 'aria-expanded': String(showDone), onclick: () => { showDone = !showDone; draw(); } }, draw1('_freccia', 'freccia'), 'Fatti · ' + done.length), showDone && h('section', { className: 'foglio' }, h('ul', { className: 'file' }, done.map(row)))],
       bar && p.bar(all, buttons())];
   }
   const results = () => h('div', { className: 'foglio' }, d.risultati.length ? h('ul', { className: 'file' }, d.risultati.map(r => h('li', {}, h('span', { className: 'nome' }, h('a', { href: fileUrl('risultati/' + r.nome), target: '_blank', rel: 'noopener' }, r.nome), h('span', { className: 'soft' }, when(r.data)))))) : h('p', { className: 'soft' }, 'Qui trovi i file preparati da ' + nome + '.'));
@@ -348,6 +413,6 @@ function person(id) {
   }
   return loop(() => refresh(false));
 }
-function start() { seen = ''; const r = route(); scrollTo(0, 0); return r === '_inbox' ? inbox() : r === '_ai' ? models() : r === '_cestino' ? trash() : r ? person(r) : home(); }
+function start() { seen = ''; write = null; document.body.className = ''; shell(); const r = route(); scrollTo(0, 0); return r === '_inbox' ? inbox() : r === '_ai' ? models() : r === '_cestino' ? trash() : r ? person(r) : home(); }
 addEventListener('hashchange', () => { tab = 'lavori'; showDone = false; start(); });
 start();
