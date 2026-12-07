@@ -100,12 +100,13 @@ const ICONS = {
   auto: '<circle cx="12" cy="12" r="8.500"/><path d="M12 3.500v17a8.500 8.500 0 0 0 0-17z" fill="currentColor"/>',
   light: '<circle cx="12" cy="12" r="4"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M18.700 5.300l-1.400 1.400M6.700 17.300l-1.400 1.400"/>',
   dark: '<path d="M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z"/>',
+  _guida: '<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.600 2.200c-.8.4-1.100.9-1.100 1.800M12 16.800h.01"/>',
   _inbox: '<path d="M3 13 6 5h12l3 8v6H3zM3 13h5.500a3.500 3.500 0 0 0 7 0H21"/>',
 };
 const svg = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
 const icon = id => Object.hasOwn(ICONS, id) ? h('span', { className: 'ico', html: svg(ICONS[id]) }) : h('span', { className: 'ico' }, id[0].toUpperCase());
 const draw1 = (id, cls) => { const t = h('template', { html: svg(ICONS[id]) }).content.firstChild; if (cls) t.setAttribute('class', cls); return t; };
-const HUES = { coordinatore: 'overview', sistemista: 'info', consigliere: 'neutral', casa: 'kitchen', salute: 'health', insegnante: 'time', cinema: 'people', commercialista: 'money', finanze: 'work', avvocato: 'records', carriera: 'amber', _inbox: 'overview', _home: 'overview', _ai: 'info', _cestino: 'neutral', _mano: 'amber', _bene: 'work', _ora: 'time', _team: 'overview' };
+const HUES = { coordinatore: 'overview', sistemista: 'info', consigliere: 'neutral', casa: 'kitchen', salute: 'health', insegnante: 'time', cinema: 'people', commercialista: 'money', finanze: 'work', avvocato: 'records', carriera: 'amber', _inbox: 'overview', _home: 'overview', _ai: 'info', _cestino: 'neutral', _mano: 'amber', _guida: 'work', _bene: 'work', _ora: 'time', _team: 'overview' };
 const hue = id => '--c:var(--f-' + (Object.hasOwn(HUES, id) ? HUES[id] : ['time', 'work', 'kitchen', 'money', 'people', 'health', 'records'][[...id].reduce((a, c) => a * 31 + c.charCodeAt(0) >>> 0, 7) % 7]) + ')';
 const seal = id => { const i = icon(id); i.style.cssText = hue(id); return i; };
 const heading = (id, t, ...more) => h('div', { className: 'testata' }, seal(id), h('h1', {}, t), more);
@@ -155,6 +156,19 @@ function login() {
   pw.focus();
 }
 
+// Temporary: a short reminder of how the app works. To remove it, delete GUIDE, guide() and its call in home().
+const GUIDE = [
+  ['Da dove parto', 'Guarda «Tocca a te» qui in alto: proposte da approvare, errori e file da assegnare. Se è vuoto, puoi chiudere.'],
+  ['Dare un lavoro', 'Apri un assistente e scrivi cosa ti serve. «Cerca sul web» usa internet, «Usa i materiali» legge i file che gli hai dato.'],
+  ['Dare un file', 'Sai a chi serve? Mettilo nei suoi Materiali. Non lo sai? Mettilo nell\'Inbox o mandalo al bot Telegram: lo smista il Coordinatore.'],
+  ['Studiare i materiali', 'Premi «Studia», o aspetta: di notte ne studia un po\' da solo. «Non serve» lo mette nei Fatti senza studiarlo.'],
+  ['Approvare', 'Dopo lo studio può arrivare una proposta. Si applica solo se premi «Approva». Puoi anche chiedere una modifica o scartarla.'],
+  ['Ritrovare le cose', 'In ogni assistente: «Risultati» ha i file che ha preparato, «Quaderno» ha quello che si ricorda.'],
+  ['Servizi collegati', 'Coordinatore, Casa e Salute leggono Yuvomi e ci aggiungono attività se lo chiedi. Il Sistemista legge i server. Lo stato è nella pagina AI.'],
+  ['Eliminare', 'Premi «Seleziona», scegli le righe ed elimina. Restano nel Cestino per 30 giorni e si possono ripristinare.'],
+];
+const guide = () => h('section', { className: 'foglio guida', 'aria-label': 'Come si usa' }, h('h2', { className: 'titolo-scheda' }, seal('_guida'), 'Come si usa'), h('dl', {}, GUIDE.map(([t, x]) => h('div', {}, h('dt', {}, t), h('dd', {}, x)))));
+
 function home() {
   const up = h('div'), box = h('div'); let over = 0;
   app.replaceChildren(up, box);
@@ -188,7 +202,7 @@ function home() {
         target(h('button', { className: 'solo-largo', 'data-id': '_inbox', onclick: () => open1('_inbox') }, draw1('_inbox'), 'Inbox'), '/api/inbox', 'Inbox'), h('button', { className: 'pieno solo-largo', 'data-id': '_nuovo', onclick: newJob }, draw1('_piu'), 'Nuovo lavoro')),
       d.pausa && h('div', { className: 'allerta' }, 'Claude ha finito i token. Lavorano le AI di riserva, dove ci sono. Riprovo con Claude dopo le ' + when(d.pausa) + '.'),
       !d.claude && h('div', { className: 'allerta' }, 'Claude non è ancora collegato. Aggiungi CLAUDE_CODE_OAUTH_TOKEN nelle impostazioni dell\'app su Umbrel.'),
-      todo(d), h('div', { className: 'piano' }, h('div', {}, d.assistenti.length ? [h('div', { className: 'capitolo' }, h('h2', {}, 'Assistenti'), h('span', { className: 'soft solo-mouse' }, 'Trascina i file su un assistente: finiscono nei suoi materiali.')), h('div', { className: 'griglia' }, grouped().flatMap(g => g[1]).map(card))] : h('p', {}, 'Nessun assistente trovato nella cartella Squadra.')), log)].filter(Boolean));
+      todo(d), h('div', { className: 'piano' }, d.assistenti.length ? [h('div', { className: 'capitolo' }, h('h2', {}, 'Assistenti'), h('span', { className: 'soft solo-mouse' }, 'Trascina i file su un assistente: finiscono nei suoi materiali.')), h('div', { className: 'griglia' }, grouped().flatMap(g => g[1]).map(card))] : h('p', {}, 'Nessun assistente trovato nella cartella Squadra.'), log), guide()].filter(Boolean));
     const ul = box.querySelector('.log ul'); if (ul) ul.scrollTop = top0;
     if (focus) box.querySelector(`[data-id="${focus}"]`)?.focus({ preventScroll: true });
   });
