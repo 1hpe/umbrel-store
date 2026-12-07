@@ -337,7 +337,7 @@ function materials(agent) {
       const key = r + '|' + s.size + '|' + Math.round(s.mtimeMs / 1000), k = known[key];
       const job = k?.lavoro && jobs.get(k.lavoro);
       out.push({ nome: r, tipo: file ? 'album' : KIND(r), file, peso: s.size, data: new Date(s.mtimeMs).toISOString(), key, lavoro: job?.id, pronto: Date.now() - s.mtimeMs > 20e3,
-        stato: k?.esito === 'non serve' ? 'non serve' : job ? outcome(job) : k?.esito || 'nuovo', di: k?.di, scarica: !!file && fs.existsSync(path.join(p, LOADING)) });
+        stato: k?.esito === 'non serve' ? 'non serve' : job ? outcome(job) : k?.esito || 'nuovo', di: k?.di, doc: k?.doc, scarica: !!file && fs.existsSync(path.join(p, LOADING)) });
     }
   };
   walk(base, '', 0);
@@ -389,12 +389,12 @@ function findCopies() {
   for (const id of fs.readdirSync(ROOT).filter(isAgent)) {
     const known = readJson(knownFile(id), {}), l = materials(id).filter(m => m.tipo !== 'album'), fresh = m => m.stato === 'nuovo' && m.pronto && !known[m.key] && !looked.has(id + '/' + m.key);
     if (!l.some(fresh)) continue;
-    const seen = new Map(documents(id).map(p => [printOf(p), 'documenti'])); let n = 0;
+    const seen = new Map(documents(id).map(p => [printOf(p), { di: 'documenti', doc: path.relative(path.join(ROOT, id, 'documenti'), p).split(path.sep).join('/') }])); let n = 0;
     // What was already dealt with comes first, then the oldest.
     for (const m of l.sort((a, b) => (a.stato === 'nuovo') - (b.stato === 'nuovo') || a.data.localeCompare(b.data))) {
       const f = printOf(path.join(ROOT, id, 'materiali', ...m.nome.split('/')));
-      if (fresh(m)) { looked.add(id + '/' + m.key); if (f && seen.has(f)) { known[m.key] = { esito: 'nuovo', di: seen.get(f) }; n++; continue; } }
-      if (f && !seen.has(f)) seen.set(f, 'materiali');
+      if (fresh(m)) { looked.add(id + '/' + m.key); if (f && seen.has(f)) { known[m.key] = { esito: 'nuovo', ...seen.get(f) }; n++; continue; } }
+      if (f && !seen.has(f)) seen.set(f, { di: 'materiali' });
     }
     if (n) save(knownFile(id), JSON.stringify(known));
   }
@@ -1234,7 +1234,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (what === 'file' && req.method === 'GET') {
         const rel = u.searchParams.get('p') || '', p = path.resolve(home, rel);
-        const ok = ['materiali', 'risultati'].some(d => p.startsWith(path.join(home, d) + path.sep)) && !rel.split(/[\\/]/).some(s => s.startsWith('.'));
+        const ok = ['materiali', 'risultati', 'documenti'].some(d => p.startsWith(path.join(home, d) + path.sep)) && !rel.split(/[\\/]/).some(s => s.startsWith('.'));
         if (!ok || !fs.existsSync(p) || !fs.statSync(p).isFile() || !fs.realpathSync(p).startsWith(fs.realpathSync(home) + path.sep)) throw new Bad(404, 'File inesistente.');
         return sendFile(res, p);
       }
