@@ -47,7 +47,7 @@ export function decide(call, ctx) {
     if (rel === null) {
       const r = inside(root, p);
       if (r === 'profilo.md' || r === 'CLAUDE.md') return true;
-      return agent === 'coordinatore' && /^[^/]+\/stato\.md$/.test(r || '');
+      return agent === 'coordinatore' && /^[a-z0-9][a-z0-9-]*\/stato\.md$/.test(r || '');
     }
     if (under(rel, '.claude') || under(rel, '.storico')) return false;
     if (phase === 'web' && (under(rel, 'materiali') || under(rel, '.lavorazione'))) return false;

@@ -30,6 +30,8 @@ test('reading stays in the own folder', () => {
 test('only the coordinator reads the other notebooks', () => {
   assert(ok('Read', f('salute', 'stato.md'), 'web', 'coordinatore'));
   assert(!ok('Read', f('salute', 'documenti', 'x.pdf'), 'web', 'coordinatore'));
+  assert(!ok('Read', f('_inbox', 'stato.md'), 'web', 'coordinatore'));
+  assert(!ok('Read', f('_inbox', 'a.txt'), 'studio', 'coordinatore'));
   assert(!ok('Edit', f('salute', 'stato.md'), 'applica', 'coordinatore'));
 });
 test('web and materials never mix', () => {

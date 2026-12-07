@@ -30,7 +30,7 @@ const act = fn => async ev => {
 };
 const when = d => { const t = new Date(d), g = t.toDateString() === new Date().toDateString(); return t.toLocaleString('it-IT', g ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 const size = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
-const tone = { 'da approvare': 'attesa', errore: 'male', 'in corso': 'vivo', applicato: 'bene', nuovo: 'attesa' };
+const tone = { 'da approvare': 'attesa', 'da scegliere': 'attesa', errore: 'male', 'in corso': 'vivo', applicato: 'bene', nuovo: 'attesa' };
 const tag = (s, t = s) => h('span', { className: 'segno ' + (tone[s] || '') }, t);
 
 // Small Markdown renderer. The text is escaped first, so it can never add its own HTML.
@@ -83,7 +83,7 @@ function home() {
     if (s === seen) return; seen = s;
     const n = d.assistenti.reduce((a, x) => a + x.daApprovare, 0), focus = document.activeElement?.dataset?.id;
     app.replaceChildren(...[
-      h('div', { className: 'testata' }, h('h1', {}, 'Squadra'), h('span', { className: 'spazio' }), n ? tag('da approvare', n === 1 ? '1 proposta da approvare' : n + ' proposte da approvare') : null, window !== top && h('button', { onclick: () => open(location.href, '_blank', 'noopener') }, 'Apri a tutto schermo')),
+      h('div', { className: 'testata' }, h('h1', {}, 'Squadra'), h('span', { className: 'spazio' }), n ? tag('da approvare', n === 1 ? '1 proposta da approvare' : n + ' proposte da approvare') : null, h('button', { onclick: () => { location.hash = '_inbox'; } }, d.inbox.tutti ? `Inbox (${d.inbox.tutti})` : 'Inbox'), d.inbox.scegli > 0 && tag('da scegliere', d.inbox.scegli + ' da scegliere'), window !== top && h('button', { onclick: () => open(location.href, '_blank', 'noopener') }, 'Apri a tutto schermo')),
       !d.claude && h('div', { className: 'allerta' }, 'Claude non è ancora collegato. Aggiungi CLAUDE_CODE_OAUTH_TOKEN nelle impostazioni dell\'app su Umbrel.'),
       d.assistenti.length ? h('div', { className: 'griglia' }, d.assistenti.map(a => h('button', { className: 'ass', 'data-id': a.id, onclick: () => { location.hash = a.id; } },
         h('strong', {}, a.nome), h('span', { className: 'ruolo' }, a.ruolo),
@@ -93,6 +93,57 @@ function home() {
         : h('p', {}, 'Nessun assistente trovato nella cartella Squadra.')].filter(Boolean));
     if (focus) app.querySelector(`[data-id="${focus}"]`)?.focus();
   });
+}
+
+async function sendFiles(url, files, host) {
+  const bar = h('progress', { max: 1, value: 0 }), lab = h('p', { className: 'soft' }), box = h('div', { className: 'foglio' }, lab, bar); host.prepend(box);
+  let done = 0;
+  for (const [i, f] of files.entries()) {
+    lab.textContent = `Carico ${f.name} (${i + 1} di ${files.length})`;
+    try {
+      await new Promise((ok, ko) => {
+        const x = new XMLHttpRequest(); x.open('PUT', url + '?nome=' + encodeURIComponent(f.name)); x.setRequestHeader('X-Squadra', '1'); x.setRequestHeader('Content-Type', 'application/octet-stream');
+        x.upload.onprogress = e => { if (e.lengthComputable) bar.value = e.loaded / e.total; };
+        x.onload = () => { let o = {}; try { o = JSON.parse(x.responseText); } catch { /* not ours */ } x.status === 200 ? ok() : ko(new Error(o.errore || `Errore ${x.status}`)); };
+        x.onerror = () => ko(new Error('connessione interrotta')); x.send(f);
+      }); done++;
+    } catch (e) { say(`${f.name}: ${e.message}`); }
+  }
+  box.remove(); if (done) say(done === 1 ? 'File caricato.' : done + ' file caricati.');
+}
+function dropZone(upload) {
+  const pick = h('input', { type: 'file', multiple: true, hidden: true, onchange: e => upload([...e.target.files]) });
+  const zone = h('div', { className: 'zona' }, h('p', {}, 'Trascina qui foto, video, audio, PDF, Word o testi'), h('div', { className: 'riga' }, h('button', { onclick: () => pick.click() }, 'Scegli file'), pick));
+  for (const [e, on] of [['dragover', 1], ['dragleave', 0], ['drop', 0]]) zone.addEventListener(e, ev => { ev.preventDefault(); zone.classList.toggle('sopra', !!on); if (e === 'drop') upload([...ev.dataTransfer.files]); });
+  return zone;
+}
+const thumb = (m, url) => m.tipo === 'foto' && !/hei[cf]$/i.test(m.nome) && m.peso < 15e6 ? h('img', { className: 'mini', loading: 'lazy', alt: '', src: url }) : h('span', { className: 'mini' }, m.tipo);
+
+function inbox() {
+  const U = '/api/inbox', bodyEl = h('div'), list = h('div'), tele = h('div'); let busy = false, d;
+  const t = h('textarea', { placeholder: 'Incolla un link o un testo', 'aria-label': 'Link o testo', value: drafts.inbox || '', oninput: e => { drafts.inbox = e.target.value; } });
+  const upload = async files => { if (busy || !files.length) return; busy = true; await sendFiles(U, files, bodyEl); busy = false; await refresh(true).catch(() => {}); };
+  bodyEl.append(dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); t.value = drafts.inbox = ''; say('Salvato nell\'inbox.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'spazio' }), h('button', {}, 'Salva'))), list, tele);
+  app.replaceChildren(h('div', { className: 'testata' }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), h('h1', {}, 'Inbox')), bodyEl);
+  const name = id => d.assistenti.find(a => a.id === id)?.nome || id;
+  const move = (f, assistente, progetto) => act(async () => { await api(U + '/sposta', 'POST', { nome: f.nome, assistente, progetto }); say('Spostato: ' + name(assistente) + '.'); await refresh(true); });
+  const row = f => h('li', {}, thumb(f, U + '/file?p=' + encodeURIComponent(f.nome)),
+    h('span', { className: 'nome' }, h('a', { href: U + '/file?p=' + encodeURIComponent(f.nome), target: '_blank', rel: 'noopener' }, f.nome), h('span', { className: 'soft' }, size(f.peso) + ' · ' + when(f.data))), tag(f.stato),
+    f.stato !== 'in corso' && f.proposta && h('button', { className: 'pieno', onclick: move(f, f.proposta.assistente, f.proposta.progetto) }, name(f.proposta.assistente) + (f.proposta.progetto ? ' · ' + f.proposta.progetto : '')),
+    f.stato !== 'in corso' && h('select', { 'aria-label': 'Manda a', onchange: e => e.target.value && move(f, e.target.value)() }, h('option', { value: '' }, 'Manda a…'), d.assistenti.map(a => h('option', { value: a.id }, a.nome))));
+  const refresh = async force => {
+    const x = await api(U), s = JSON.stringify(x);
+    if ((s === seen && !force) || (!force && document.activeElement?.tagName === 'SELECT')) return; seen = s; d = x;
+    const b = d.telegram, can = d.file.some(f => f.pronto && f.stato !== 'in corso');
+    list.replaceChildren(h('div', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('span', { className: 'soft' }, `Il Coordinatore smista ogni ${d.ogni} minuti.`), h('span', { className: 'spazio' }),
+      can && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/smista', 'POST', {}); say(r.avviati ? 'Smistamento avviato.' : 'Niente da smistare ora.'); await refresh(true); }) }, 'Smista ora')),
+      d.file.length ? h('ul', { className: 'file' }, d.file.map(row)) : h('p', { className: 'soft' }, 'Inbox vuota. Puoi copiare i file anche in Z:\\Squadra\\_inbox.')));
+    tele.replaceChildren(h('div', { className: 'foglio' }, h('h2', {}, 'Telegram'), !b ? h('p', { className: 'soft' }, 'Non collegato. Crea un bot con @BotFather e aggiungi SQUADRA_TELEGRAM_TOKEN nelle impostazioni dell\'app su Umbrel.')
+      : b.errore ? h('p', { className: 'segno male', style: 'white-space:normal;border-radius:8px;padding:8px 12px' }, b.errore)
+      : b.collegato ? h('p', { className: 'soft' }, `Collegato: inoltra quello che vuoi a @${b.bot}. File fino a 20 MB.`)
+      : b.link ? [h('p', {}, 'Apri il bot dal tuo telefono e premi Avvia. Da quel momento ascolta solo te.'), h('button', { className: 'pieno', onclick: () => open(b.link, '_blank', 'noopener') }, 'Collega Telegram')] : h('p', { className: 'soft' }, 'Mi collego a Telegram…')));
+  };
+  return loop(() => refresh(false));
 }
 
 function person(id) {
@@ -132,29 +183,15 @@ function person(id) {
   }
   const upload = async files => {
     if (busy || !files.length) return; busy = true;
-    const bar = h('progress', { max: 1, value: 0 }), lab = h('p', { className: 'soft' }); bodyEl.prepend(h('div', { className: 'foglio' }, lab, bar));
-    let done = 0;
-    for (const f of files) {
-      lab.textContent = `Carico ${f.name} (${done + 1} di ${files.length})`;
-      try {
-        await new Promise((ok, ko) => {
-          const x = new XMLHttpRequest(); x.open('PUT', U + '/materiali?nome=' + encodeURIComponent(f.name)); x.setRequestHeader('X-Squadra', '1'); x.setRequestHeader('Content-Type', 'application/octet-stream');
-          x.upload.onprogress = e => { if (e.lengthComputable) bar.value = e.loaded / e.total; };
-          x.onload = () => { let o = {}; try { o = JSON.parse(x.responseText); } catch { /* not ours */ } x.status === 200 ? ok() : ko(new Error(o.errore || `Errore ${x.status}`)); };
-          x.onerror = () => ko(new Error('connessione interrotta')); x.send(f);
-        }); done++;
-      } catch (e) { say(`${f.name}: ${e.message}`); }
-    }
-    busy = false; if (done) say(done === 1 ? 'File caricato.' : done + ' file caricati.'); await refresh(true).catch(() => {});
+    await sendFiles(U + '/materiali', files, bodyEl); busy = false; await refresh(true).catch(() => {});
   };
   function mats() {
-    const pick = h('input', { type: 'file', multiple: true, hidden: true, onchange: e => upload([...e.target.files]) }), t = draft(id + ':nota', { placeholder: 'Incolla un link o un testo', 'aria-label': 'Link o testo' });
-    const fresh = d.materiali.filter(m => m.stato === 'nuovo' && m.tipo !== 'altro').length, zone = h('div', { className: 'zona' }, h('p', {}, 'Trascina qui foto, video, audio, PDF, Word o testi'), h('div', { className: 'riga' }, h('button', { onclick: () => pick.click() }, 'Scegli file'), pick));
-    for (const [e, on] of [['dragover', 1], ['dragleave', 0], ['drop', 0]]) zone.addEventListener(e, ev => { ev.preventDefault(); zone.classList.toggle('sopra', !!on); if (e === 'drop') upload([...ev.dataTransfer.files]); });
-    return [zone, h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); drafts[id + ':nota'] = ''; say('Salvato nei materiali.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'soft' }, 'Dei link salvo il testo della pagina.'), h('span', { className: 'spazio' }), h('button', {}, 'Salva'))),
+    const t = draft(id + ':nota', { placeholder: 'Incolla un link o un testo', 'aria-label': 'Link o testo' });
+    const fresh = d.materiali.filter(m => m.stato === 'nuovo' && m.tipo !== 'altro').length;
+    return [dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); drafts[id + ':nota'] = ''; say('Salvato nei materiali.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'soft' }, 'Dei link salvo il testo della pagina.'), h('span', { className: 'spazio' }), h('button', {}, 'Salva'))),
       h('div', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('span', { className: 'soft' }, 'I nuovi vengono studiati ogni notte.'), h('span', { className: 'spazio' }), fresh > 0 && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/studia', 'POST', {}); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, `Studia ora (${fresh})`)),
         d.materiali.length ? h('ul', { className: 'file' }, d.materiali.map(m => h('li', {},
-          m.tipo === 'foto' && !/hei[cf]$/i.test(m.nome) && m.peso < 15e6 ? h('img', { className: 'mini', loading: 'lazy', alt: '', src: fileUrl('materiali/' + m.nome) }) : h('span', { className: 'mini' }, m.tipo),
+          thumb(m, fileUrl('materiali/' + m.nome)),
           h('span', { className: 'nome' }, h('a', { href: fileUrl('materiali/' + m.nome), target: '_blank', rel: 'noopener' }, m.nome), h('span', { className: 'soft' }, size(m.peso) + ' · ' + when(m.data))), tag(m.stato),
           m.lavoro && h('button', { onclick: () => { opened.add(m.lavoro); tab = 'lavori'; tabs(); draw(); [...bodyEl.querySelectorAll('details.lavoro')][d.lavori.findIndex(j => j.id === m.lavoro)]?.scrollIntoView({ block: 'center' }); } }, 'Vedi'),
           ['nuovo', 'errore', 'fermato'].includes(m.stato) && m.tipo !== 'altro' && h('button', { onclick: act(async () => { await api(U + '/studia', 'POST', { nome: m.nome }); await refresh(true); }) }, 'Studia')))) : h('p', { className: 'soft' }, 'Ancora nessun materiale. Puoi metterli anche in Z:\\Squadra\\' + id + '\\materiali.'))];
@@ -173,6 +210,6 @@ function person(id) {
   }
   return loop(() => refresh(false));
 }
-function start() { seen = ''; const r = route(); scrollTo(0, 0); return r ? person(r) : home(); }
+function start() { seen = ''; const r = route(); scrollTo(0, 0); return r === '_inbox' ? inbox() : r ? person(r) : home(); }
 addEventListener('hashchange', () => { tab = 'lavori'; start(); });
 start();
