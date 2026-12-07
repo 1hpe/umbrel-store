@@ -304,9 +304,9 @@ function materials(agent) {
   walk(base, '', 0);
   return out.sort((a, b) => b.data.localeCompare(a.data));
 }
-function study(agent, m) {
+function study(agent, m, note) {
   const f = knownFile(agent), known = readJson(f, {});
-  const j = newJob(agent, 'Studia: ' + m.nome, { tipo: 'studio', modo: 'materiali', materiale: m.nome });
+  const j = newJob(agent, 'Studia: ' + m.nome + (note ? '\n\nIndicazioni: ' + note : ''), { tipo: 'studio', modo: 'materiali', materiale: m.nome, ...(note ? { indicazioni: note } : {}) });
   known[m.key] = { lavoro: j.id }; save(f, JSON.stringify(known));
   return j;
 }
@@ -314,16 +314,17 @@ function study(agent, m) {
 function mark(agent, names, stato) {
   const f = knownFile(agent), known = readJson(f, {}), l = materials(agent).filter(m => names.includes(m.nome) && (stato === 'nuovo' ? DONE : ['nuovo', 'errore', 'fermato']).includes(m.stato));
   for (const m of l) {
-    if (stato === 'nuovo') { known[m.key] = { esito: 'nuovo' }; continue; } // kept, so a copy is not marked as such again
+    if (stato === 'nuovo') { delete known[m.key]; looked.delete(agent + '/' + m.key); continue; }
     const j = m.lavoro && jobs.get(m.lavoro); if (j) { j.stato = 'scartato'; put(j); }
     known[m.key] = { ...known[m.key], esito: stato };
   }
   save(f, JSON.stringify(known)); return l.length;
 }
-const DONE = ['studiato', 'applicato', 'scartato', 'non serve', 'doppione'];
+const DONE = ['studiato', 'applicato', 'scartato', 'non serve'];
 
 // ---------- copies ----------
-// A material that the assistant already has, among its documents or materials, is not studied again.
+// A material that the assistant already has, among its documents or materials, is never studied on its own.
+// It stays in sight: having a file does not mean that the user has decided what to do with it.
 const plain = t => t.normalize('NFC').toLowerCase().replace(/\[torna all'indice\]\([^)]*\)/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const prints = new Map();
 // Texts are compared without spaces and punctuation, other files by size and by their two ends.
@@ -353,7 +354,7 @@ function findCopies() {
     // What was already dealt with comes first, then the oldest.
     for (const m of l.sort((a, b) => (a.stato === 'nuovo') - (b.stato === 'nuovo') || a.data.localeCompare(b.data))) {
       const f = printOf(path.join(ROOT, id, 'materiali', ...m.nome.split('/')));
-      if (fresh(m)) { looked.add(id + '/' + m.key); if (f && seen.has(f)) { known[m.key] = { esito: 'doppione', di: seen.get(f) }; n++; continue; } }
+      if (fresh(m)) { looked.add(id + '/' + m.key); if (f && seen.has(f)) { known[m.key] = { esito: 'nuovo', di: seen.get(f) }; n++; continue; } }
       if (f && !seen.has(f)) seen.set(f, 'materiali');
     }
     if (n) save(knownFile(id), JSON.stringify(known));
@@ -462,7 +463,7 @@ async function studyPrompt(j, home) {
   j.attivita = 'Studia';
   return `${NOME} ha salvato questo materiale perché gli interessa: "${j.materiale}".
 ${what}
-
+${j.indicazioni ? `\n${NOME} l'ha guardato e ti chiede questo: ${JSON.stringify(j.indicazioni)}\nÈ la cosa più importante: rispondi prima a questo, e la proposta deve servire a questo. Se qui non puoi farlo, per esempio perché serve il web, dillo e scrivi quale lavoro affidarti.\n` : ''}
 Leggi anche stato.md. Poi rispondi con queste parti, brevi:
 **Cosa dice**: le idee utili, in massimo 5 punti.
 **Quanto è affidabile**: fonte, data, cosa non torna o va verificato.
@@ -530,7 +531,7 @@ setInterval(() => {
   if (d.getHours() !== NIGHT_HOUR || read(f) === day) return;
   save(f, day); findCopies();
   let left = NIGHT_MAX;
-  for (const a of agents()) for (const m of materials(a.id)) if (left > 0 && m.stato === 'nuovo' && m.pronto && m.tipo !== 'altro') { study(a.id, m); left--; }
+  for (const a of agents()) for (const m of materials(a.id)) if (left > 0 && m.stato === 'nuovo' && m.pronto && !m.di && m.tipo !== 'altro') { study(a.id, m); left--; }
 }, 60e3).unref();
 // Frames and transcripts are only needed while a study is recent.
 setInterval(() => {
@@ -1054,8 +1055,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (what === 'studia' && req.method === 'POST') {
         const b = await body(req), all = materials(id), busy = ['in coda', 'in corso'];
-        const l = b.nome || b.nomi ? all.filter(m => (b.nome ? [b.nome] : names(b.nomi)).includes(m.nome) && m.tipo !== 'altro' && !m.scarica && !busy.includes(m.stato)) : (findCopies(), materials(id)).filter(m => m.stato === 'nuovo' && m.tipo !== 'altro' && !m.scarica);
-        for (const m of l) study(id, m);
+        const l = b.nome || b.nomi ? all.filter(m => (b.nome ? [b.nome] : names(b.nomi)).includes(m.nome) && m.tipo !== 'altro' && !m.scarica && !busy.includes(m.stato)) : (findCopies(), materials(id)).filter(m => m.stato === 'nuovo' && m.tipo !== 'altro' && !m.scarica && !m.di);
+        const note = b.indicazioni ? str(b.indicazioni, 'Indicazioni', 5000) : ''; for (const m of l) study(id, m, note);
         return send({ avviati: l.length });
       }
       if (what === 'segna' && req.method === 'POST') {

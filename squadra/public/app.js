@@ -162,7 +162,7 @@ const GUIDE = [
   ['Da dove parto', 'Guarda «Tocca a te» qui in alto: proposte da approvare, errori e file da assegnare. Se è vuoto, puoi chiudere.'],
   ['Dare un lavoro', 'Apri un assistente e scrivi cosa ti serve. «Cerca sul web» usa internet, «Usa i materiali» legge i file che gli hai dato.'],
   ['Dare un file', 'Sai a chi serve? Mettilo nei suoi Materiali. Non lo sai? Mettilo nell\'Inbox o mandalo al bot Telegram: lo smista il Coordinatore.'],
-  ['Studiare i materiali', 'Premi «Studia», o aspetta: di notte ne studia un po\' da solo. «Non serve» lo mette nei Fatti senza studiarlo.'],
+  ['Guardare i materiali', 'Aprili e premi «Dai indicazioni» per dire cosa farne. «Studia» lascia fare all\'assistente. «Non serve» lo mette nei Fatti.'],
   ['Approvare', 'Dopo lo studio può arrivare una proposta. Si applica solo se premi «Approva». Puoi anche chiedere una modifica o scartarla.'],
   ['Ritrovare le cose', 'In ogni assistente: «Idee» ha quelle salvate, da spuntare e mandare in Yuvomi. «Risultati» ha i file preparati, «Quaderno» quello che si ricorda.'],
   ['Servizi collegati', 'Coordinatore, Casa e Salute leggono Yuvomi e ci aggiungono attività se lo chiedi. Il Sistemista legge i server. Lo stato è nella pagina AI.'],
@@ -393,26 +393,31 @@ function person(id) {
     if (busy || !files.length) return; busy = true;
     await sendFiles(U + '/materiali', files, bodyEl); busy = false; await refresh(true).catch(() => {});
   };
+  // The user says what to do with something saved, and it becomes a job.
+  const direct = (title, send) => {
+    const t = h('textarea', { 'aria-label': 'Indicazioni', placeholder: 'Cosa devo farne? Per esempio: "confronta i prezzi", "spiegamelo in breve", "prepara i passi per farlo"', required: true });
+    sheet('Dai indicazioni', h('p', { className: 'soft', style: 'margin-top:0' }, title), h('form', { onsubmit: act(async () => { await send(t.value); t.closest('dialog').close(); say('Affidato a ' + nome + '. Lo trovi nei Lavori.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'spazio' }), h('button', { className: 'pieno' }, 'Affida')))); t.focus();
+  };
   function mats() {
     const t = draft(id + ':nota', { placeholder: 'Incolla un link o un testo', 'aria-label': 'Link o testo' });
-    const fresh = d.materiali.filter(m => m.stato === 'nuovo' && m.tipo !== 'altro').length, busyMat = m => busyJob(m);
+    const fresh = d.materiali.filter(m => m.stato === 'nuovo' && m.tipo !== 'altro' && !m.di && !m.scarica).length, busyMat = m => busyJob(m);
     // Three groups, by whose turn it is. They follow the state, nobody has to move anything.
     const yours = d.materiali.filter(m => ['da approvare', 'errore', 'fermato'].includes(m.stato)), todo = d.materiali.filter(m => m.stato === 'nuovo' || busyMat(m)), done = d.materiali.filter(m => !yours.includes(m) && !todo.includes(m));
     const all = [...yours, ...todo, ...(showDone ? done : [])].filter(m => !busyMat(m)).map(m => m.nome);
     const study = (nomi, label) => h('button', { onclick: act(async () => { const l = nomi(), r = await api(U + '/studia', 'POST', { nomi: l }); p.stop(); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, label);
-    const markAs = (nomi, stato, label) => h('button', { onclick: act(async () => { const r = await api(U + '/segna', 'POST', { nomi: nomi(), stato }); p.stop(); say((r.fatti === 1 ? '1 materiale spostato' : r.fatti + ' materiali spostati') + (stato === 'nuovo' ? ' in Da studiare.' : ' nei Fatti.')); await refresh(true); }) }, label);
+    const markAs = (nomi, stato, label) => h('button', { onclick: act(async () => { const r = await api(U + '/segna', 'POST', { nomi: nomi(), stato }); p.stop(); say((r.fatti === 1 ? '1 materiale spostato' : r.fatti + ' materiali spostati') + (stato === 'nuovo' ? ' in Da guardare.' : ' nei Fatti.')); await refresh(true); }) }, label);
     const see = m => m.lavoro && d.lavori.some(j => j.id === m.lavoro) && h('button', { className: m.stato === 'da approvare' ? 'pieno' : '', onclick: () => { opened.add(m.lavoro); tab = 'lavori'; tabs(); draw(); [...bodyEl.querySelectorAll('details.lavoro')][d.lavori.findIndex(j => j.id === m.lavoro)]?.scrollIntoView({ block: 'center' }); } }, 'Vedi');
     const row = m => h('li', {}, p.box(m.nome, m.nome, busyMat(m)), cover(m, x => fileUrl('materiali/' + m.nome + x)),
-      h('span', { className: 'nome' }, fileName(m, x => fileUrl('materiali/' + m.nome + x)), h('span', { className: 'soft' }, size(m.peso) + ' · ' + when(m.data))), m.scarica ? tag('in corso', 'scarica il video') : m.stato === 'nuovo' ? m.tipo === 'altro' && tag('', 'non leggibile') : tag(m.stato, m.stato === 'doppione' && m.di ? 'già in ' + m.di : m.stato),
-      !p.on && !m.scarica && [see(m), !busyMat(m) && m.stato !== 'da approvare' && m.tipo !== 'altro' && study(() => [m.nome], done.includes(m) ? 'Studia di nuovo' : 'Studia'), ['nuovo', 'errore', 'fermato'].includes(m.stato) && markAs(() => [m.nome], 'non serve', 'Non serve')]);
+      h('span', { className: 'nome' }, fileName(m, x => fileUrl('materiali/' + m.nome + x)), h('span', { className: 'soft' }, size(m.peso) + ' · ' + when(m.data))), m.scarica ? tag('in corso', 'scarica il video') : m.stato === 'nuovo' ? m.tipo === 'altro' ? tag('', 'non leggibile') : m.di && tag('', m.di === 'documenti' ? 'già nei documenti' : 'copia di un altro') : tag(m.stato),
+      !p.on && !m.scarica && [see(m), !busyMat(m) && m.stato !== 'da approvare' && m.tipo !== 'altro' && h('button', { className: todo.includes(m) ? 'pieno' : '', onclick: () => direct(m.nome.split('/').at(-1), async t => { await api(U + '/studia', 'POST', { nomi: [m.nome], indicazioni: t }); }) }, 'Dai indicazioni'), !busyMat(m) && m.stato !== 'da approvare' && m.tipo !== 'altro' && study(() => [m.nome], done.includes(m) ? 'Studia di nuovo' : 'Studia'), ['nuovo', 'errore', 'fermato'].includes(m.stato) && markAs(() => [m.nome], 'non serve', 'Non serve')]);
     const chosen = l => [...p.set].filter(n => l.some(m => m.nome === n)), open = l => l.filter(m => m.stato !== 'da approvare');
     const buttons = () => [chosen(open([...yours, ...todo])).length > 0 && [study(() => chosen(open([...yours, ...todo])), 'Studia'), markAs(() => chosen(open([...yours, ...todo])), 'non serve', 'Non serve')],
-      chosen(done).length > 0 && markAs(() => chosen(done), 'nuovo', 'Da studiare'), trashButton(p, { cosa: 'materiali', agente: id }, () => refresh(true))];
+      chosen(done).length > 0 && markAs(() => chosen(done), 'nuovo', 'Da guardare'), trashButton(p, { cosa: 'materiali', agente: id }, () => refresh(true))];
     const bar = p.bar(all); // drops what is no longer there before the buttons are made
     return [dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); drafts[id + ':nota'] = ''; say('Salvato nei materiali.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'soft' }, 'Dei link salvo il testo della pagina, o il video.'), h('span', { className: 'spazio' }), h('button', {}, 'Salva'))),
       yours.length > 0 && [h('div', { className: 'gruppo' }, h('h2', {}, 'Tocca a te · ' + yours.length), h('span', { className: 'spazio' }), p.open(all)), h('section', { className: 'foglio' }, h('ul', { className: 'file' }, yours.map(row)))],
-      h('div', { className: 'gruppo' }, h('h2', {}, 'Da studiare · ' + todo.length), h('span', { className: 'spazio' }), !yours.length && p.open(all), fresh > 0 && !p.on && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/studia', 'POST', {}); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, 'Studia tutti ora')),
-      h('section', { className: 'foglio' }, todo.length ? [h('p', { className: 'soft' }, 'Altrimenti li studia di notte, un po\' alla volta.'), h('ul', { className: 'file' }, todo.map(row))] : h('p', { className: 'soft', style: 'margin:0' }, 'Niente da studiare. Puoi mettere i file anche in Z:\\Squadra\\' + id + '\\materiali.')),
+      h('div', { className: 'gruppo' }, h('h2', {}, 'Da guardare · ' + todo.length), h('span', { className: 'spazio' }), !yours.length && p.open(all), fresh > 0 && !p.on && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/studia', 'POST', {}); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, 'Studia tutti ora')),
+      h('section', { className: 'foglio' }, todo.length ? [h('p', { className: 'soft' }, 'Aprili e di\' cosa farne. Quelli che non guardi li studia di notte, un po\' alla volta. I file che ha già aspettano te.'), h('ul', { className: 'file' }, todo.map(row))] : h('p', { className: 'soft', style: 'margin:0' }, 'Niente da guardare. Puoi mettere i file anche in Z:\\Squadra\\' + id + '\\materiali.')),
       done.length > 0 && [h('button', { className: 'apri', 'aria-expanded': String(showDone), onclick: () => { showDone = !showDone; draw(); } }, draw1('_freccia', 'freccia'), 'Fatti · ' + done.length), showDone && h('section', { className: 'foglio' }, h('ul', { className: 'file' }, done.map(row)))],
       bar && p.bar(all, buttons())];
   }
@@ -433,7 +438,7 @@ function person(id) {
       h('summary', {}, h('span', { className: 'nome' }, h('span', { className: 'titolo' }, i.titolo), h('span', { className: 'soft' }, i.stato === 'iniziata' && !over(i) && i.prossimo ? 'Prossimo: ' + i.prossimo : i.passi ? i.fatti + ' di ' + i.passi : 'Senza passi')), i.stato === 'iniziata' && i.passi > 0 && tag('', i.fatti + ' di ' + i.passi), draw1('_freccia', 'freccia')),
       h('div', { className: 'dentro' }, text(i), h('div', { className: 'riga' },
         over(i) ? i.stato === 'archiviata' && h('button', { onclick: change(i, { stato: '' }, 'Idea ripresa.') }, 'Riprendi')
-          : [i.stato !== 'iniziata' && h('button', { className: 'pieno', onclick: change(i, { stato: 'iniziata' }, 'Idea iniziata.') }, 'Inizia'),
+          : [h('button', { className: 'pieno', onclick: () => direct(i.titolo, async t => { await api(U + '/lavori', 'POST', { testo: t + '\n\nRiguarda l\'idea salvata «' + i.titolo + '»: documenti/idee/' + i.nome, modo: 'web' }); }) }, 'Dai indicazioni'), i.stato !== 'iniziata' && h('button', { onclick: change(i, { stato: 'iniziata' }, 'Idea iniziata.') }, 'Inizia'),
             d.yuvomi && i.prossimo && (i.inviato ? h('span', { className: 'soft' }, 'Il prossimo passo è già in Yuvomi.') : h('button', { onclick: change(i, { yuvomi: true }, 'Aggiunto in Yuvomi: ' + i.prossimo) }, 'Prossimo passo in Yuvomi')),
             i.stato === 'iniziata' && h('button', { onclick: change(i, { stato: '' }, 'Rimessa tra quelle da iniziare.') }, 'Metti in pausa'), h('button', { onclick: change(i, { stato: 'archiviata' }, 'Idea archiviata.') }, 'Archivia')])));
     const group = (t, l) => [h('div', { className: 'gruppo' }, h('h2', {}, t + ' · ' + l.length)), h('div', { className: 'lista' }, l.map(row))];
