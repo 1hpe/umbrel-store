@@ -2,7 +2,7 @@ manifestVersion: 1
 id: homelab-squadra
 category: ai
 name: Squadra
-version: "1.10.0"
+version: "1.10.1"
 tagline: A dashboard for your Claude Code assistants
 description: >-
   Give jobs to a team of Claude Code assistants from any browser. Each assistant
@@ -20,9 +20,7 @@ description: >-
 
   Unaffiliated with Anthropic.
 releaseNotes: >-
-  The Telegram bot writes to you when something waits for a decision or went wrong. Only names and numbers, silent at night.
-  The overview shows today and the next days from Yuvomi.
-  A project step can become a Yuvomi task, with a date. Tick it in one place and it is ticked in both.
+  Tap the label "già nei documenti" on a material to open the idea or the document it is a copy of.
 developer: homelab
 website: https://github.com/1hpe/umbrel-store
 submitter: homelab
