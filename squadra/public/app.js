@@ -119,6 +119,10 @@ function dropZone(upload) {
 }
 const thumb = (m, url) => m.tipo === 'foto' && !/hei[cf]$/i.test(m.nome) && m.peso < 15e6 ? h('img', { className: 'mini', loading: 'lazy', alt: '', src: url }) : h('span', { className: 'mini' }, m.tipo);
 
+// An album is shown as one line, with its files underneath.
+const fileName = (m, url) => m.file ? [m.nome.replace(/\.album$/i, ''), h('span', { className: 'soft' }, m.file.length + ' file: ', m.file.map((f, i) => [i ? ' · ' : '', h('a', { href: url('/' + f.nome), target: '_blank', rel: 'noopener' }, f.nome)]))] : h('a', { href: url(''), target: '_blank', rel: 'noopener' }, m.nome);
+const cover = (m, url) => { const f = m.file?.find(f => f.tipo === 'foto' && !/hei[cf]$/i.test(f.nome)); return f ? h('img', { className: 'mini', loading: 'lazy', alt: '', src: url('/' + f.nome) }) : thumb(m, url('')); };
+
 function inbox() {
   const U = '/api/inbox', bodyEl = h('div'), list = h('div'), tele = h('div'); let busy = false, d;
   const t = h('textarea', { placeholder: 'Incolla un link o un testo', 'aria-label': 'Link o testo', value: drafts.inbox || '', oninput: e => { drafts.inbox = e.target.value; } });
@@ -127,8 +131,9 @@ function inbox() {
   app.replaceChildren(h('div', { className: 'testata' }, h('button', { onclick: () => { location.hash = ''; } }, '‹ Squadra'), h('h1', {}, 'Inbox')), bodyEl);
   const name = id => d.assistenti.find(a => a.id === id)?.nome || id;
   const move = (f, assistente, progetto) => act(async () => { await api(U + '/sposta', 'POST', { nome: f.nome, assistente, progetto }); say('Spostato: ' + name(assistente) + '.'); await refresh(true); });
-  const row = f => h('li', {}, thumb(f, U + '/file?p=' + encodeURIComponent(f.nome)),
-    h('span', { className: 'nome' }, h('a', { href: U + '/file?p=' + encodeURIComponent(f.nome), target: '_blank', rel: 'noopener' }, f.nome), h('span', { className: 'soft' }, size(f.peso) + ' · ' + when(f.data))), tag(f.stato),
+  const url = f => x => U + '/file?p=' + encodeURIComponent(f.nome + x);
+  const row = f => h('li', {}, cover(f, url(f)),
+    h('span', { className: 'nome' }, fileName(f, url(f)), h('span', { className: 'soft' }, size(f.peso) + ' · ' + when(f.data))), tag(f.stato),
     f.stato !== 'in corso' && f.proposta && h('button', { className: 'pieno', onclick: move(f, f.proposta.assistente, f.proposta.progetto) }, name(f.proposta.assistente) + (f.proposta.progetto ? ' · ' + f.proposta.progetto : '')),
     f.stato !== 'in corso' && h('select', { 'aria-label': 'Manda a', onchange: e => e.target.value && move(f, e.target.value)() }, h('option', { value: '' }, 'Manda a…'), d.assistenti.map(a => h('option', { value: a.id }, a.nome))));
   const refresh = async force => {
@@ -191,8 +196,8 @@ function person(id) {
     return [dropZone(upload), h('form', { className: 'foglio', onsubmit: act(async () => { await api(U + '/nota', 'POST', { testo: t.value }); drafts[id + ':nota'] = ''; say('Salvato nei materiali.'); await refresh(true); }) }, t, h('div', { className: 'riga' }, h('span', { className: 'soft' }, 'Dei link salvo il testo della pagina.'), h('span', { className: 'spazio' }), h('button', {}, 'Salva'))),
       h('div', { className: 'foglio' }, h('div', { className: 'riga', style: 'margin:0 0 8px' }, h('span', { className: 'soft' }, 'I nuovi vengono studiati ogni notte.'), h('span', { className: 'spazio' }), fresh > 0 && h('button', { className: 'pieno', onclick: act(async () => { const r = await api(U + '/studia', 'POST', {}); say(r.avviati === 1 ? '1 materiale in coda.' : r.avviati + ' materiali in coda.'); await refresh(true); }) }, `Studia ora (${fresh})`)),
         d.materiali.length ? h('ul', { className: 'file' }, d.materiali.map(m => h('li', {},
-          thumb(m, fileUrl('materiali/' + m.nome)),
-          h('span', { className: 'nome' }, h('a', { href: fileUrl('materiali/' + m.nome), target: '_blank', rel: 'noopener' }, m.nome), h('span', { className: 'soft' }, size(m.peso) + ' · ' + when(m.data))), tag(m.stato),
+          cover(m, x => fileUrl('materiali/' + m.nome + x)),
+          h('span', { className: 'nome' }, fileName(m, x => fileUrl('materiali/' + m.nome + x)), h('span', { className: 'soft' }, size(m.peso) + ' · ' + when(m.data))), tag(m.stato),
           m.lavoro && h('button', { onclick: () => { opened.add(m.lavoro); tab = 'lavori'; tabs(); draw(); [...bodyEl.querySelectorAll('details.lavoro')][d.lavori.findIndex(j => j.id === m.lavoro)]?.scrollIntoView({ block: 'center' }); } }, 'Vedi'),
           ['nuovo', 'errore', 'fermato'].includes(m.stato) && m.tipo !== 'altro' && h('button', { onclick: act(async () => { await api(U + '/studia', 'POST', { nome: m.nome }); await refresh(true); }) }, 'Studia')))) : h('p', { className: 'soft' }, 'Ancora nessun materiale. Puoi metterli anche in Z:\\Squadra\\' + id + '\\materiali.'))];
   }

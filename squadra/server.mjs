@@ -166,6 +166,25 @@ function runClaude(j, phase, prompt) {
 // ---------- materials ----------
 const KIND = n => /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(n) ? 'foto' : /\.(mp4|mov|mkv|webm|m4v|avi|3gp)$/i.test(n) ? 'video' : /\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(n) ? 'audio'
   : /\.pdf$/i.test(n) ? 'pdf' : /\.docx$/i.test(n) ? 'word' : /\.(txt|md|csv|json|ya?ml|html?|srt|vtt|log|ini|py|js)$/i.test(n) ? 'testo' : 'altro';
+// A folder named "….album" is one material: photos and text that arrived together.
+const isAlbum = e => e.isDirectory() && /.\.album$/i.test(e.name);
+function albumFiles(dir) {
+  const out = []; let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of list) {
+    if (!e.isFile() || /^(\.|~\$)/.test(e.name) || /^(thumbs\.db|desktop\.ini)$/i.test(e.name)) continue;
+    let name = e.name;
+    if (/^(CLAUDE|AGENTS)(\.local)?\.md$/i.test(name)) { const n = path.basename(freePath(dir, 'testo-' + name)); fs.renameSync(path.join(dir, name), path.join(dir, n)); name = n; }
+    out.push({ nome: name, tipo: KIND(name) });
+  }
+  // Texts first: they often say it all, and cost less than pictures.
+  return out.sort((a, b) => (b.tipo === 'testo') - (a.tipo === 'testo') || a.nome.localeCompare(b.nome, 'it', { numeric: true }));
+}
+function albumStat(dir) {
+  const s = { size: 0, mtimeMs: 0, ctimeMs: 0 };
+  // Hidden files count for the time only: one may still be arriving.
+  for (const n of fs.readdirSync(dir)) { const x = fs.statSync(path.join(dir, n)); if (!n.startsWith('.')) s.size += x.size; s.mtimeMs = Math.max(s.mtimeMs, x.mtimeMs); s.ctimeMs = Math.max(s.ctimeMs, x.ctimeMs); }
+  return s;
+}
 function materials(agent) {
   const base = path.join(ROOT, agent, 'materiali'), out = [];
   const known = readJson(path.join(DATA, 'materiali-' + agent + '.json'), {});
@@ -173,14 +192,15 @@ function materials(agent) {
     let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of list) {
       if (e.name.startsWith('.') || e.name.startsWith('~$') || /^(thumbs\.db|desktop\.ini)$/i.test(e.name)) continue;
-      const p = path.join(dir, e.name), r = rel ? rel + '/' + e.name : e.name;
-      if (e.isDirectory()) { if (depth < 4) walk(p, r, depth + 1); continue; }
-      if (!e.isFile()) continue;
+      const p = path.join(dir, e.name), r = rel ? rel + '/' + e.name : e.name, file = isAlbum(e) ? albumFiles(p) : undefined;
+      if (file ? !file.length : e.isDirectory()) { if (!file && depth < 4) walk(p, r, depth + 1); continue; }
+      if (!file && !e.isFile()) continue;
       // Claude Code would load these as instructions, not as material.
       if (/^(CLAUDE|AGENTS)(\.local)?\.md$/i.test(e.name)) { const n = path.join(dir, 'testo-' + e.name); if (!fs.existsSync(n)) fs.renameSync(p, n); continue; }
-      const s = fs.statSync(p), key = r + '|' + s.size + '|' + Math.round(s.mtimeMs / 1000), k = known[key];
+      let s; try { s = file ? albumStat(p) : fs.statSync(p); } catch { continue; }
+      const key = r + '|' + s.size + '|' + Math.round(s.mtimeMs / 1000), k = known[key];
       const job = k?.lavoro && jobs.get(k.lavoro);
-      out.push({ nome: r, tipo: KIND(r), peso: s.size, data: s.mtime.toISOString(), key, lavoro: job?.id, pronto: Date.now() - s.mtimeMs > 20e3,
+      out.push({ nome: r, tipo: file ? 'album' : KIND(r), file, peso: s.size, data: new Date(s.mtimeMs).toISOString(), key, lavoro: job?.id, pronto: Date.now() - s.mtimeMs > 20e3,
         stato: !job ? 'nuovo' : job.stato === 'fatto' ? 'studiato' : job.stato });
     }
   };
@@ -221,10 +241,9 @@ async function wordText(src) {
   const xml = await exec('unzip', ['-p', src, 'word/document.xml'], { max: 2e7 });
   return xml.replace(/<\/w:p>/g, '\n').replace(/<w:tab\/>/g, '\t').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 }
-async function studyPrompt(j, home) {
-  const src = path.join(home, 'materiali', ...j.materiale.split('/')), tipo = KIND(j.materiale);
-  if (!fs.existsSync(src)) throw new Error('Il file non c\'è più.');
-  const work = path.join(home, '.lavorazione', j.id.slice(0, 8)), rel = n => `.lavorazione/${j.id.slice(0, 8)}/${n}`;
+// Prepares one file for reading and says how to read it.
+async function lookAt(j, home, nome, sub) {
+  const src = path.join(home, 'materiali', ...nome.split('/')), tipo = KIND(nome), work = path.join(home, ...sub.split('/')), rel = n => sub + '/' + n;
   fs.mkdirSync(work, { recursive: true });
   let what = '';
   if (tipo === 'foto') {
@@ -259,7 +278,23 @@ async function studyPrompt(j, home) {
     fs.writeFileSync(path.join(work, 'testo.txt'), await wordText(src));
     what = `È un documento Word. Testo estratto: ${rel('testo.txt')}`;
   } else if (tipo === 'altro') throw new Error('Formato non leggibile. Vanno bene foto, video, audio, PDF, Word (.docx) e testi.');
-  else what = `Leggi il file: materiali/${j.materiale}`;
+  else what = `Leggi il file: materiali/${nome}`;
+  return what;
+}
+async function studyPrompt(j, home) {
+  const src = path.join(home, 'materiali', ...j.materiale.split('/'));
+  if (!fs.existsSync(src)) throw new Error('Il file non c\'è più.');
+  const sub = '.lavorazione/' + j.id.slice(0, 8); let what;
+  if (fs.statSync(src).isDirectory()) {
+    const all = albumFiles(src), l = all.slice(0, 20), lines = [];
+    for (const [i, f] of l.entries()) {
+      lines.push((i + 1) + '. ' + JSON.stringify(f.nome) + '. ' + await lookAt(j, home, j.materiale + '/' + f.nome, sub + '/' + (i + 1)).catch(e => { if (running.stopped) throw e; return 'Non leggibile.'; }));
+      if (running.stopped) throw new Error('Fermato');
+    }
+    what = 'È un album: ' + all.length + ' file arrivati insieme, sullo stesso argomento. Trattali come un solo materiale.'
+      + (all.length > l.length ? ' Qui ci sono i primi ' + l.length + ': dillo.' : '')
+      + (l.some(f => f.tipo === 'testo') ? ' Leggi prima i testi. Apri le foto solo se serve qualcosa che nei testi manca.' : '') + '\n' + lines.join('\n');
+  } else what = await lookAt(j, home, j.materiale, sub);
   j.attivita = 'Studia';
   return `${NOME} ha salvato questo materiale perché gli interessa: "${j.materiale}".
 ${what}
@@ -336,14 +371,14 @@ function inboxFiles() {
     let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of list) {
       if (/^(\.|~\$)/.test(e.name) || /^(thumbs\.db|desktop\.ini)$/i.test(e.name)) continue;
-      const p = path.join(dir, e.name), r = rel ? rel + '/' + e.name : e.name;
-      if (e.isDirectory()) { if (depth < 4) walk(p, r, depth + 1); continue; }
-      if (!e.isFile()) continue;
-      let s; try { s = fs.statSync(p); } catch { continue; }
+      const p = path.join(dir, e.name), r = rel ? rel + '/' + e.name : e.name, file = isAlbum(e) ? albumFiles(p) : undefined;
+      if (file ? !file.length : e.isDirectory()) { if (!file && depth < 4) walk(p, r, depth + 1); continue; }
+      if (!file && !e.isFile()) continue;
+      let s; try { s = file ? albumStat(p) : fs.statSync(p); } catch { continue; }
       const key = r + '|' + s.size + '|' + Math.round(s.mtimeMs / 1000), k = known[key] || {}, job = k.lavoro && jobs.get(k.lavoro);
       // A copy from another computer keeps the old date, but ctime moves until the copy is complete.
       const pronto = Date.now() - Math.max(s.mtimeMs, s.ctimeMs) > 20e3;
-      out.push({ nome: r, tipo: KIND(r), peso: s.size, data: new Date(Math.max(s.mtimeMs, s.ctimeMs)).toISOString(), key, pronto, tentativi: k.tentativi || 0, proposta: k.proposta,
+      out.push({ nome: r, tipo: file ? 'album' : KIND(r), file, peso: s.size, data: new Date(Math.max(s.mtimeMs, s.ctimeMs)).toISOString(), key, pronto, tentativi: k.tentativi || 0, proposta: k.proposta,
         riprova: job?.stato === 'errore' && Date.now() - Date.parse(job.aggiornato) < RETRY,
         stato: live(job) ? 'in corso' : k.scegli || job?.stato === 'fermato' || (k.tentativi || 0) >= TRIES ? 'da scegliere' : 'in attesa' });
     }
@@ -377,6 +412,10 @@ function sortInbox(force) {
 }
 // A small look at the file, so that sorting costs little. When it fails, the name has to do.
 async function preview(src, tipo, work, n) {
+  if (tipo === 'album') {
+    const l = albumFiles(src), f = l.find(x => x.tipo === 'testo') || l.find(x => x.tipo === 'foto') || l[0];
+    return l.length + ' file arrivati insieme. ' + (await preview(path.join(src, f.nome), f.tipo, work, n).catch(() => '') || 'Giudica dal nome.');
+  }
   const jpg = n + '.jpg', out = path.join(work, jpg), cut = t => t.trim() && 'Inizio del testo: ' + JSON.stringify(t.trim().slice(0, 1500));
   if (tipo === 'foto' || tipo === 'video') {
     let img = src;
@@ -460,18 +499,33 @@ async function tgCall(method, data = {}, ms = 30e3) {
   if (!o.ok) throw new Error(r.status === 401 || r.status === 404 ? 'Il token del bot non è valido.' : 'Telegram: ' + (o.description || 'errore ' + r.status));
   return o.result;
 }
-async function tgSave(m) {
-  const text = (m.text || m.caption || '').trim(), f = m.document || m.video || m.audio || m.voice || m.animation || m.video_note || m.photo?.at(-1);
-  if (!f) { if (!text) throw new Bad(400, 'Questo tipo di messaggio non si può salvare.'); await saveNote(INBOX, text, true); return; }
+async function tgDownload(f) {
   if (f.file_size > 20 * 1024 ** 2) throw new Bad(413, 'Oltre 20 MB Telegram non lo lascia scaricare ai bot. Caricalo dalla pagina Squadra.');
   const at = (await tgCall('getFile', { file_id: f.file_id })).file_path;
   const r = await fetch(TG_API + '/file/bot' + TG + '/' + at, { signal: AbortSignal.timeout(5 * 60e3) }).catch(() => null);
   if (!r?.ok) throw new Bad(502, 'Non riesco a scaricarlo.');
-  const title = text.split('\n')[0].slice(0, 80) || f.file_name?.replace(/\.[^.]*$/, '') || 'da Telegram';
-  const ext = path.extname(f.file_name || '') || (m.voice ? '.ogg' : path.extname(at)) || '.bin';
-  await receive(r.body, INBOX, new Date(m.date * 1000).toISOString().slice(0, 10) + ' ' + title + ext);
-  // The name holds only the first words of a caption.
-  if (text.length > 80 || /https?:\/\//.test(text)) await saveNote(INBOX, text, true);
+  return { data: r.body, ext: path.extname(at) };
+}
+// Returns false when the message only adds to an album already announced.
+async function tgSave(m) {
+  const text = (m.text || m.caption || '').trim(), f = m.document || m.video || m.audio || m.voice || m.animation || m.video_note || m.photo?.at(-1);
+  if (!f) { if (!text) throw new Bad(400, 'Questo tipo di messaggio non si può salvare.'); await saveNote(INBOX, text, true); return true; }
+  const name = new Date(m.date * 1000).toISOString().slice(0, 10) + ' ' + (text.split('\n')[0].slice(0, 80) || f.file_name?.replace(/\.[^.]*$/, '') || 'da Telegram');
+  const ext = x => path.extname(f.file_name || '') || (m.voice ? '.ogg' : x) || '.bin', group = m.media_group_id;
+  if (!group && text.length <= 80 && !/https?:\/\//.test(text)) { const d = await tgDownload(f); await receive(d.data, INBOX, name + ext(d.ext)); return true; }
+  // Messages of one album share an id. A long caption also stays with its photo: a name holds only the first words.
+  let dir = group && tg.album?.id === group ? path.join(INBOX, tg.album.nome) : '';
+  if (!dir || !fs.existsSync(dir)) {
+    dir = freePath(INBOX, cleanName(name + '.album')); fs.mkdirSync(dir);
+    if (group) { tg.album = { id: group, nome: path.basename(dir), detto: tg.album?.id === group && tg.album.detto }; save(TG_FILE, JSON.stringify(tg)); }
+  }
+  try {
+    if (group && text) await saveNote(dir, text, true); // the text is kept even when its file is too big
+    const d = await tgDownload(f); await receive(d.data, dir, f.file_name || (m.photo ? 'foto' : m.video ? 'video' : 'file') + ext(d.ext));
+    if (!group) await saveNote(dir, text, true);
+  } catch (e) { try { fs.rmdirSync(dir); } catch { /* not empty */ } throw e; }
+  if (!group) return true;
+  const told = tg.album.detto; tg.album.detto = true; save(TG_FILE, JSON.stringify(tg)); return !told;
 }
 async function telegram() {
   const bot = sha(TG).slice(0, 16), keep = () => save(TG_FILE, JSON.stringify(tg));
@@ -488,7 +542,7 @@ async function telegram() {
       if (!tg.id) { if (m.text === '/start ' + tg.codice) { tg.id = m.from.id; delete tg.codice; keep(); await say('Collegato. Mandami o inoltrami file, link e messaggi: finiscono nell\'inbox di Squadra.'); } continue; }
       if (m.from.id !== tg.id) continue;
       if (/^\/start\b/.test(m.text || '')) { await say('Sei già collegato.'); continue; }
-      try { await tgSave(m); await say('Salvato nell\'inbox.'); } catch (e) { if (!(e instanceof Bad)) console.error('Telegram:', e.message); await say('Non salvato. ' + (e instanceof Bad ? e.message : 'Riprova tra poco.')); }
+      try { if (await tgSave(m)) await say(m.media_group_id ? 'Salvo l\'album nell\'inbox, tutto insieme.' : 'Salvato nell\'inbox.'); } catch (e) { if (!(e instanceof Bad)) console.error('Telegram:', e.message); await say('Non salvato. ' + (e instanceof Bad ? e.message : 'Riprova tra poco.')); }
     }
   } catch (e) { tgError = e.message; await new Promise(r => setTimeout(r, 30e3)); }
 }
@@ -569,7 +623,11 @@ const server = http.createServer(async (req, res) => {
         if (!isAgent(String(b.assistente || ''))) throw new Bad(400, 'Assistente inesistente.');
         moveOut(f, b.assistente, b.progetto); return send({ ok: true });
       }
-      if (a === 'file' && req.method === 'GET') return sendFile(res, path.join(INBOX, ...find(u.searchParams.get('p')).nome.split('/')));
+      if (a === 'file' && req.method === 'GET') {
+        const n = u.searchParams.get('p') || '', al = inboxFiles().find(f => f.file?.some(x => f.nome + '/' + x.nome === n));
+        if (!al && find(n).file) throw new Bad(400, 'È un album: apri i singoli file.');
+        return sendFile(res, path.join(INBOX, ...n.split('/')));
+      }
     }
 
     if (seg[1] === 'lavori' && req.method === 'POST') {

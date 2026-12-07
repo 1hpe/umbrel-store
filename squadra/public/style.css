@@ -83,6 +83,7 @@ ul.file li:first-child { border-top: 0; }
 ul.file .mini { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; background: var(--bg); flex: none; display: grid; place-items: center; font-size: .76rem; color: var(--soft); }
 ul.file .nome { flex: 1; min-width: 0; }
 ul.file .nome a { color: inherit; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ul.file .nome .soft { display: block; overflow-wrap: anywhere; } ul.file .nome .soft a { display: inline; white-space: normal; }
 .quaderno { min-height: 60vh; font: 15px/1.55 Consolas, ui-monospace, monospace; }
 progress { width: 100%; accent-color: var(--main); }
 .entra { max-width: 360px; margin: 12vh auto 0; }
