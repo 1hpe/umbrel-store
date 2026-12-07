@@ -2,7 +2,7 @@ manifestVersion: 1
 id: homelab-squadra
 category: ai
 name: Squadra
-version: "1.4.0"
+version: "1.5.0"
 tagline: A dashboard for your Claude Code assistants
 description: >-
   Give jobs to a team of Claude Code assistants from any browser. Each assistant
@@ -20,8 +20,8 @@ description: >-
 
   Unaffiliated with Anthropic.
 releaseNotes: >-
-  Each assistant can use Claude, Gemini or a local model (Ollama), with a spare one for when the first has run out.
-  Choose them on the new AI page.
+  Select and delete rows in the inbox, jobs and materials. Deleted rows stay in the trash for 30 days.
+  Materials are grouped: your turn, to study, done.
 developer: homelab
 website: https://github.com/1hpe/umbrel-store
 submitter: homelab
