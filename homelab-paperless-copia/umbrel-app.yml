@@ -1,0 +1,35 @@
+manifestVersion: 1
+id: homelab-paperless-copia
+storage:
+  dataRoot: data
+category: files
+name: Copia di Paperless
+version: "1.0.0"
+tagline: A readable copy of your Paperless-ngx files, sent by Syncthing
+description: >-
+  Copies the original files of Paperless-ngx, in their readable folders, into a
+  Syncthing folder named "05_paperless", so another device always has them.
+
+
+  Paperless is only read, never changed. If Paperless is missing, empty or has
+  lost most of its files, the copy stops and nothing is removed.
+
+
+  Before installing: add a "05_paperless" folder in the Syncthing app, with the
+  path /var/syncthing/05_paperless.
+releaseNotes: ""
+developer: homelab
+website: https://github.com/1hpe/umbrel-store
+submitter: homelab
+submission: https://github.com/1hpe/umbrel-store
+repo: https://github.com/1hpe/umbrel-store
+support: https://github.com/1hpe/umbrel-store/issues
+port: 8796
+icon: https://raw.githubusercontent.com/1hpe/umbrel-store/main/homelab-paperless-copia/icon.svg
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+dependencies:
+  - paperless
+  - syncthing

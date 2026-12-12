@@ -1,0 +1,29 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: homelab-paperless-copia_web_1
+      APP_PORT: 8080
+
+  web:
+    image: node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+    user: "1000:1000"
+    restart: on-failure
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["node", "/app/copia.mjs"]
+    environment:
+      TZ: Europe/Rome
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    volumes:
+      - ${APP_DATA_DIR}/copia.mjs:/app/copia.mjs:ro
+      - ${UMBREL_ROOT}/app-data/paperless/data/media/documents/originals:/da:ro
+      # Created by Syncthing: add the folder there before installing this app
+      - ${UMBREL_ROOT}/app-data/syncthing/data/05_paperless:/a
