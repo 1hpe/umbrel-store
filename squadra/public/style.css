@@ -240,6 +240,7 @@ ul.file .mini { width: 44px; height: 44px; border-radius: 12px; object-fit: cove
 ul.file .nome { flex: 1; min-width: 0; font-weight: 500; }
 ul.file .nome a { color: inherit; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; } ul.file .nome a:hover { text-decoration: underline; }
 ul.file .nome .soft { display: block; overflow-wrap: anywhere; font-size: .8125rem; font-weight: 400; } ul.file .nome .soft a { display: inline; white-space: normal; text-decoration: underline; }
+ul.file .nome .anteprima { margin-top: .25rem; font-style: italic; }
 .spunta { width: 24px; height: 24px; flex: none; margin: 0; accent-color: var(--main); }
 .barra { position: sticky; bottom: calc(12px + var(--low)); z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--raised); border-radius: 26px; padding: 10px 14px; box-shadow: var(--s3); }
 .quaderno { min-height: 60vh; font: 15px/1.55 Consolas, ui-monospace, monospace; }
