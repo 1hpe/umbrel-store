@@ -2,7 +2,7 @@ manifestVersion: 1
 id: homelab-squadra
 category: ai
 name: Squadra
-version: "1.10.1"
+version: "1.11.0"
 tagline: A dashboard for your Claude Code assistants
 description: >-
   Give jobs to a team of Claude Code assistants from any browser. Each assistant
@@ -20,7 +20,7 @@ description: >-
 
   Unaffiliated with Anthropic.
 releaseNotes: >-
-  Tap the label "già nei documenti" on a material to open the idea or the document it is a copy of.
+  New materials are no longer studied on their own at night: each one gets a short preview written by the cheapest model (Haiku), and the full study starts only when you press «Studia». Set SQUADRA_STUDIO_AUTOMATICO=notte for the old night study, or =no to turn off the previews too.
 developer: homelab
 website: https://github.com/1hpe/umbrel-store
 submitter: homelab
