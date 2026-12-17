@@ -12,6 +12,7 @@ import { Transform } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { publicUrl, YUVOMI } from './guard.mjs';
 import { ask as askModel, gateway, CTX } from './llm.mjs';
+import { ASK, split, summary } from './breve.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const E = process.env;
@@ -186,6 +187,7 @@ async function work(j) {
   let text = r.text.trim();
   let ask = phase !== 'applica' && text.includes(MARK);
   text = text.replaceAll(MARK, '').trim();
+  const b = split(text); text = b.testo || b.breve || b.titolo; j.titolo ||= b.titolo || undefined; j.breve = b.breve || undefined; j.visto = undefined;
   if (studying) { const c = takeCard(text); text = c.text; if (c.card) j.scheda = c.card; if (j.scheda) ask = true; }
   j.messaggi.push({ da: 'assistente', testo: text, ora: now(), applicato: phase === 'applica' || undefined, ia: r.ia });
   j.stato = phase === 'applica' ? 'applicato' : ask ? 'da approvare' : 'fatto';
@@ -249,7 +251,7 @@ async function runClaude(j, phase, prompt, ia) {
   save(sFile, JSON.stringify(settings)); save(mFile, JSON.stringify(mcp));
   const tools = ['Read', 'Glob', 'Grep', ...(other ? [] : ['ToolSearch']), ...(phase === 'studio' ? [] : ['Write', 'Edit']), ...(phase === 'web' && ia !== 'locale' ? ['WebSearch', 'WebFetch'] : [])];
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'dontAsk', '--model', other ? service(ia).modello : MODELS[j.modello] || MODELS.veloce,
-    '--max-turns', '50', '--tools', tools.join(','), '--settings', sFile, '--strict-mcp-config', '--mcp-config', mFile, '--append-system-prompt', context(j.agente, phase, ia)];
+    '--max-turns', '50', '--tools', tools.join(','), '--settings', sFile, '--strict-mcp-config', '--mcp-config', mFile, '--append-system-prompt', context(j.agente, phase, ia) + (j.tipo === 'anteprima' || (j.tipo === 'smista' && j.messaggi.length === 1) ? '' : '\n' + ASK)];
   if (j.sessione) args.push('--resume', j.sessione);
   const env = { ...E };
   for (const k of Object.keys(env)) if (k.startsWith('SQUADRA_') && k !== 'SQUADRA_DOMINIO') delete env[k];
@@ -599,15 +601,31 @@ function agents() {
     const md = read(path.join(ROOT, id, 'CLAUDE.md')), js = ofAgent(id), m = materials(id);
     return { id, ai: aiOf(id).ai, nome: nameOf(id), ruolo: (/## Il tuo incarico\s+([^\n]+)/.exec(md)?.[1] || '').replace(/\*\*/g, ''),
       alLavoro: js.some(j => j.stato === 'in corso'), attivita: js.find(j => j.stato === 'in corso')?.attivita, coda: js.filter(j => j.stato === 'in coda').length,
-      daApprovare: js.filter(j => j.stato === 'da approvare').length, errori: js.filter(j => j.stato === 'errore').length, nuovi: m.filter(x => x.stato === 'nuovo').length,
+      daApprovare: js.filter(j => j.stato === 'da approvare').length, errori: js.filter(j => j.stato === 'errore').length, nuovi: m.filter(x => x.stato === 'nuovo').length, prossimo: m.find(x => x.stato === 'nuovo' && !x.di && !x.scarica && x.tipo !== 'altro')?.nome,
       attesa: aiOf(id).ai === 'claude' ? m.filter(x => (x.stato === 'nuovo' && !x.di || x.stato === 'in coda') && x.tipo !== 'altro').map(x => x.tipo) : [] };
   });
 }
 // What was done and what is going on, newest first.
 const order = { 'in corso': 2, 'in coda': 1 };
 const activity = () => [...jobs.values()].sort((a, b) => (order[b.stato] || 0) - (order[a.stato] || 0) || b.aggiornato.localeCompare(a.aggiornato)).slice(0, 60)
-  .map(j => ({ id: j.id, agente: j.agente, titolo: j.messaggi[0].testo.trim().split('\n')[0].slice(0, 160), stato: j.stato, attivita: j.attivita || undefined, ora: j.aggiornato, ia: j.usa && j.usa !== 'claude' ? AI[j.usa] : undefined }));
-const view = j => ({ ...j, sessione: undefined, riprendibile: !!j.sessione });
+  .map(j => ({ id: j.id, agente: j.agente, titolo: titleOf(j), stato: j.stato, attivita: j.attivita || undefined, ora: j.aggiornato, ia: j.usa && j.usa !== 'claude' ? AI[j.usa] : undefined }));
+const titleOf = j => j.tipo === 'smista' ? 'File dell\'Inbox smistati' : (j.tipo === 'anteprima' ? 'Anteprima: ' : '') + summary(j).titolo;
+const view = j => ({ ...j, ...summary(j), titolo: titleOf(j), sessione: undefined, riprendibile: !!j.sessione });
+// The last words of the user, for a job that started in the chat.
+const asked = j => j.tipo === 'lavoro' ? j.messaggi.filter(m => m.da === 'tu').at(-1).testo.slice(0, 300) : undefined;
+const WAITS = ['da approvare', 'errore'], ENDED = ['fatto', 'applicato'];
+// Everything that waits for a yes or a no, newest first.
+const decisions = () => [...jobs.values()].filter(j => WAITS.includes(j.stato)).sort((a, b) => b.aggiornato.localeCompare(a.aggiornato))
+  .map(j => ({ id: j.id, agente: j.agente, stato: j.stato, ...summary(j), titolo: titleOf(j), scheda: !!j.scheda || undefined, tipo: j.tipo, chiesto: asked(j), errore: j.errore || undefined, ora: j.aggiornato }));
+// What the card of one assistant shows besides its state: how much was done, the last seven days, and the last chat.
+function desk(id, projects) {
+  const js = ofAgent(id), done = js.filter(j => ENDED.includes(j.stato) && j.tipo !== 'anteprima'), day = t => new Date(t).toLocaleDateString('sv'), days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); return day(d); });
+  const brief = j => j && { id: j.id, stato: j.stato, ...summary(j), titolo: titleOf(j), tipo: j.tipo, chiesto: asked(j) };
+  return { carico: projects.filter(p => !p.lavoro && (p.agente === id || p.anche?.includes(id)) && ['corso', 'decidere', 'avanti'].includes(p.fase)).length, fatti: done.length, giorni: days.map(d => done.filter(j => day(j.aggiornato) === d).length),
+    ora: brief(js.find(j => j.stato === 'in corso') || js.find(j => j.tipo === 'lavoro' && j.stato === 'in coda')), risposta: brief(js.filter(j => j.tipo === 'lavoro' && ENDED.includes(j.stato) && !j.visto).sort((a, b) => b.aggiornato.localeCompare(a.aggiornato))[0]),
+    // A file that was read and asks for nothing: only the new ones, which have a short text.
+    letto: brief(js.filter(j => j.tipo === 'studio' && j.stato === 'fatto' && j.breve && !j.visto).sort((a, b) => a.aggiornato.localeCompare(b.aggiornato))[0]) };
+}
 
 // ---------- copy of the history ----------
 // The job history lives in the app's private data. A copy next to the assistants makes their folder enough to start again. No keys or sessions here.
@@ -1117,7 +1135,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (u.pathname === '/health') return send({ ok: true });
     if (seg[0] !== 'api') {
-      const f = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/icon.svg': 'icon.svg' }[u.pathname];
+      const f = { '/': 'index.html', '/app.js': 'app.js', '/ritratti.js': 'ritratti.js', '/style.css': 'style.css', '/icon.svg': 'icon.svg' }[u.pathname];
       if (!f) throw new Bad(404, 'Pagina inesistente.');
       res.writeHead(200, { 'Content-Type': { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' }[f.split('.').pop()] + '; charset=utf-8', 'Cache-Control': 'no-cache' });
       return res.end(fs.readFileSync(path.join(HERE, 'public', f)));
@@ -1134,7 +1152,7 @@ const server = http.createServer(async (req, res) => {
       return send({ ok: true });
     }
     if (!logged(req)) throw new Bad(401, 'Devi entrare.');
-    if (u.pathname === '/api/squadra') { const l = inboxFiles(), team = agents(), pr = board(), slim = ({ testo, elenco, ...x }) => x, n = f => pr.filter(x => x.fase === f).length; return send({ nome: E.SQUADRA_NOME?.trim().split(/\s+/)[0], assistenti: team.map(({ attesa, ...a }) => a),
+    if (u.pathname === '/api/squadra') { const l = inboxFiles(), team = agents(), pr = board(), slim = ({ testo, elenco, ...x }) => x, n = f => pr.filter(x => x.fase === f).length; return send({ nome: E.SQUADRA_NOME?.trim().split(/\s+/)[0], assistenti: team.map(({ attesa, ...a }) => ({ ...a, ...desk(a.id, pr) })), decisioni: decisions(),
       progetti: { corso: pr.filter(x => x.fase === 'corso').map(slim), decidere: n('decidere'), avanti: n('avanti') }, agenda: week(), yuvomi: linked(LINKS.yuvomi), uso: useNow([...team.flatMap(a => a.attesa), ...l.filter(f => !f.doppione && f.tipo !== 'altro').map(f => f.tipo)]), log: activity(), claude: aiReady('claude'), pausa: Date.now() < pause.fino ? new Date(pause.fino).toISOString() : undefined, trascrizione: !!WHISPER, inbox: { tutti: l.length, scegli: l.filter(f => f.stato === 'da scegliere').length } }); }
 
     if (u.pathname === '/api/uso' && req.method === 'POST') { if (!aiReady('claude')) throw new Bad(409, 'Claude non è collegato.'); return send(await askUse()); }
@@ -1211,6 +1229,10 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    if (seg[1] === 'lavori' && seg[2] && !seg[3] && req.method === 'GET') {
+      const j = jobs.get(seg[2]); if (!j) throw new Bad(404, 'Lavoro inesistente.');
+      return send({ lavoro: view(j), idea: cards(j.agente).find(i => i.lavoro === j.id) });
+    }
     if (seg[1] === 'lavori' && req.method === 'POST') {
       const j = jobs.get(seg[2]); if (!j) throw new Bad(404, 'Lavoro inesistente.');
       const busy = j.stato === 'in corso' || j.stato === 'in coda', a = seg[3];
@@ -1227,6 +1249,7 @@ const server = http.createServer(async (req, res) => {
         if (j.scheda && j.stato === 'da approvare') { if (!['iniziata', 'rimandata'].includes(b.stato)) throw new Bad(400, 'Scegli cosa farne.'); saveCard(j, b.stato); return send(view(j)); }
         if (j.stato !== 'da approvare') throw new Bad(409, 'Non c\'è una proposta da approvare.');
         j.messaggi.push({ da: 'tu', testo: 'Approvato: applica la proposta.', ora: now() }); j.applica = true; j.stato = 'in coda'; put(j); kick();
+      } else if (a === 'visto') { j.visto = true; save(path.join(JOBS, j.id + '.json'), JSON.stringify(j, null, 1));
       } else if (a === 'scarta') {
         if (busy) throw new Bad(409, 'Sta ancora lavorando.');
         j.stato = 'scartato'; put(j);
