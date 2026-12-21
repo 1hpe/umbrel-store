@@ -9,7 +9,7 @@ services:
       PROXY_AUTH_ADD: "false"
 
   web:
-    image: ghcr.io/1hpe/squadra:1.13.0@sha256:1c4786710826b85afcda696369d7f14eb1c2fead6cd47a12c1fc93ee6871552c
+    image: ghcr.io/1hpe/squadra:1.13.1@sha256:ee2c954794f0a92d079a693dd000573d365a051eb89f6d01405e984f8e092c35
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 15s

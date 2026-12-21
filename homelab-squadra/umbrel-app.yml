@@ -2,7 +2,7 @@ manifestVersion: 1
 id: homelab-squadra
 category: ai
 name: Squadra
-version: "1.13.0"
+version: "1.13.1"
 tagline: A dashboard for your Claude Code assistants
 description: >-
   Give jobs to a team of Claude Code assistants from any browser. Each assistant
@@ -20,7 +20,7 @@ description: >-
 
   Unaffiliated with Anthropic.
 releaseNotes: >-
-  Every assistant keeps a short diary of what it does: when it starts, what it reads, when it finishes or fails. A small cloud above the face shows the tokens used while it works.
+  The cloud above the face shows only the tokens of the work itself. The diary adds the fixed cost of starting Claude next to it, and the final number is now exact.
 developer: homelab
 website: https://github.com/1hpe/umbrel-store
 submitter: homelab
