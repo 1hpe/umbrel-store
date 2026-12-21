@@ -12,7 +12,7 @@ import { Transform } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { publicUrl, YUVOMI } from './guard.mjs';
 import { ask as askModel, gateway, CTX } from './llm.mjs';
-import { ASK, split, summary } from './breve.mjs';
+import { ASK, split, summary, counter, tokens } from './breve.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const E = process.env;
@@ -100,11 +100,10 @@ for (const f of fs.readdirSync(JOBS).filter(f => f.endsWith('.json'))) {
 }
 // A short diary of each job: one line when the state or the activity changes.
 const SAID = { 'in coda': j => j.applica ? 'Va ad applicare la proposta' : 'Ricevuto, aspetta il suo turno', fatto: () => 'Finito', 'da approvare': j => j.scheda ? 'Progetto pronto: aspetta la tua scelta' : 'Proposta pronta: aspetta il tuo sì', applicato: () => 'Applicato', errore: j => 'Errore: ' + (j.errore || '').split('\n')[0].slice(0, 90), fermato: () => 'Fermato', scartato: () => 'Lasciato stare' };
-const tokens = n => n < 1000 ? n + ' token' : (n < 1e6 ? Math.round(n / 1000) + ' mila' : (n / 1e6).toFixed(1).replace('.', ',') + ' milioni di') + ' token';
 function track(j) {
   const l = j.diario ||= [], add = t => { if (l.at(-1)?.t !== t) l.push({ o: now(), t }); if (l.length > 40) l.splice(0, l.length - 40); };
   if (j.stato === 'in corso') { if (j.diarioStato !== 'in corso') add('Comincia'); if (j.attivita && j.attivita !== 'Si prepara') add(j.attivita); }
-  else if (j.diarioStato !== j.stato && SAID[j.stato]) add(SAID[j.stato](j) + (j.diarioStato === 'in corso' && j.token ? ' · ' + tokens(j.token) : ''));
+  else if (j.diarioStato !== j.stato && SAID[j.stato]) add(SAID[j.stato](j) + (j.diarioStato === 'in corso' ? tokens(j.token, j.avvio) : ''));
   j.diarioStato = j.stato;
 }
 const put = j => { track(j); j.aggiornato = now(); jobs.set(j.id, j); save(path.join(JOBS, j.id + '.json'), JSON.stringify(j, null, 1)); };
@@ -120,7 +119,7 @@ function kick() {
   const j = [...jobs.values()].filter(j => j.stato === 'in coda').sort((a, b) => a.aggiornato.localeCompare(b.aggiornato))[0];
   if (!j) return;
   running = { job: j, stop: null, stopped: false };
-  j.stato = 'in corso'; j.errore = null; j.attivita = 'Si prepara'; j.token = 0; put(j);
+  j.stato = 'in corso'; j.errore = null; j.attivita = 'Si prepara'; j.token = j.avvio = 0; put(j);
   work(j).catch(e => { j.stato = running.stopped ? 'fermato' : 'errore'; j.errore = running.stopped ? null : e.message; })
     .finally(() => { j.attivita = null; put(j); running = null; setImmediate(kick); });
 }
@@ -279,7 +278,7 @@ async function runClaude(j, phase, prompt, ia) {
     const t = setTimeout(() => { late = true; end(); }, limit);
     p.on('error', e => { clearTimeout(t); ko(new Error('Claude non parte: ' + e.message)); });
     p.stderr.on('data', d => { err = (err + d).slice(-2000); });
-    const use = {}; p.stdout.setEncoding('utf8');
+    const count = counter(); p.stdout.setEncoding('utf8');
     p.stdout.on('data', d => {
       buf += d; const lines = buf.split('\n'); buf = lines.pop();
       for (const l of lines) {
@@ -287,8 +286,8 @@ async function runClaude(j, phase, prompt, ia) {
         if (m.session_id && !m.parent_tool_use_id) session = m.session_id;
         if (m.type === 'result') res = m;
         if (m.type === 'rate_limit_event' && !other) seeUse(m);
-        // Tokens of the work, counted while it goes: what it writes and the new text it reads, not the cheap rereading of the same text.
-        if (m.type === 'assistant' && m.message?.id && m.message.usage) { const u = m.message.usage; use[m.message.id] = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0); j.token = Object.values(use).reduce((a, b) => a + b, 0); }
+        // Tokens of the work, counted while it goes, apart from the fixed cost of starting Claude.
+        if (m.type === 'assistant' || m.type === 'result') Object.assign(j, count(m));
         if (m.type === 'assistant') for (const c of m.message?.content || []) if (c.type === 'tool_use') {
           const f = c.input?.file_path ? ' ' + path.basename(c.input.file_path) : '';
           j.attivita = (TOOL_TEXT[c.name] || (c.name.startsWith('mcp__') ? (/__create_/.test(c.name) ? 'Aggiunge in ' : 'Controlla ') + (LINKS[c.name.split('__')[1]]?.nome || 'un servizio') : 'Lavora')) + f; track(j);

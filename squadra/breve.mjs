@@ -38,3 +38,24 @@ export function summary(j) {
   const result = /^\*\*(?:Risultato|Conclusione)[^\n]*/m.exec(ans)?.[0];
   return { titolo: titolo || 'Lavoro', breve: j.breve || up((result ? cut(result.replace(/^\*\*[^:]*:\**\s*(?:[A-D]\.\s*)?/, ''), 320) : '') || (j.tipo === 'lavoro' && ans ? cut(sentence(plain(ans)), 320) : '')) };
 }
+
+// Tokens of one run. avvio: what the first message loads (instructions, tools, notes, the request). token: everything after that.
+// Rereading text already in the cache is left out. While it runs the output is estimated from the text, because the stream
+// only gives a first partial number; the final result has the real one.
+export function counter() {
+  const seen = {}; let avvio = 0, token = 0;
+  const fresh = u => (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+  return m => {
+    if (m.type === 'result') { if (m.usage) token = Math.max(0, fresh(m.usage) + (m.usage.output_tokens || 0) - avvio) || token; }
+    else if (m.message?.id && m.message.usage) {
+      const id = m.message.id, first = !Object.keys(seen).length, u = m.message.usage, s = seen[id] ||= { in: first ? 0 : fresh(u), out: 0, chars: 0 };
+      if (first) avvio = fresh(u);
+      for (const c of m.message.content || []) s.chars += (c.text || c.thinking || (c.input ? JSON.stringify(c.input) : '')).length;
+      s.out = Math.max(u.output_tokens || 0, Math.round(s.chars / 3));
+      token = Object.values(seen).reduce((a, x) => a + x.in + x.out, 0);
+    }
+    return { token, avvio };
+  };
+}
+const size = n => n < 1000 ? String(n) : n < 1e6 ? (n < 9950 ? (n / 1000).toFixed(1).replace('.', ',').replace(',0', '') : Math.round(n / 1000)) + ' mila' : (n / 1e6).toFixed(1).replace('.', ',') + ' milioni di';
+export const tokens = (token, avvio) => token || avvio ? ` · ${size(token || 0)} token${avvio ? ` (+${size(avvio)} di avvio)` : ''}` : '';

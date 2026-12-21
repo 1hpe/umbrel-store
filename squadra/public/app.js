@@ -352,7 +352,7 @@ function talk(a, waits) {
 }
 // The card of one assistant: who it is, how much it has to do, and the chat. past: what was said before, on its own page.
 const shown = {};
-const tokenText = n => n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + ' mila' : (n / 1e6).toFixed(1).replace('.', ',') + ' mln';
+const tokenText = n => n < 1000 ? String(n) : n < 1e6 ? (n < 9950 ? (n / 1000).toFixed(1).replace('.', ',').replace(',0', '') : Math.round(n / 1000)) + ' mila' : (n / 1e6).toFixed(1).replace('.', ',') + ' mln';
 // The diary of the jobs, newest first, as short lines with the time.
 const diary = (js, many) => js.flatMap(j => (j.diario || []).map(x => ({ ...x, j }))).sort((a, b) => b.o.localeCompare(a.o)).slice(0, many);
 const diaryRow = (x, open) => h('li', {}, h('button', { 'data-id': 'd' + x.j.id + x.o, onclick: () => open(x.j.id) }, h('time', {}, when(x.o)), h('span', { className: 'cosa' }, h('span', { className: x.t.startsWith('Errore') ? 'rosso' : '' }, x.t), h('span', { className: 'soft' }, x.j.titolo))));
@@ -361,7 +361,7 @@ function desk(a, waits, refresh, past) {
   // When the question changes, a tap meant for the one before does nothing.
   if (shown[a.id]?.key !== c.key) shown[a.id] = { key: c.key, from: shown[a.id] ? Date.now() + 700 : 0 };
   const field = h('input', { type: 'text', value: drafts[k] || '', 'data-k': k, autocomplete: 'off', maxLength: 4000, required: true, 'aria-label': (c.reply ? 'Rispondi a ' : 'Scrivi a ') + a.nome, placeholder: c.reply ? 'Rispondi a ' + a.nome : 'Di\' a ' + a.nome + ' cosa fare', oninput: e => { drafts[k] = e.target.value; } });
-  const cloud = a.alLavoro && h('span', { className: 'nuvola', title: 'Token usati da questo lavoro', 'aria-label': a.token ? tokenText(a.token) + ' usati finora' : 'Comincia' }, a.token ? tokenText(a.token) : '…');
+  const cloud = a.alLavoro && h('span', { className: 'nuvola', title: 'Token usati da questo lavoro, senza l\'avvio', 'aria-label': a.token ? tokenText(a.token) + ' usati finora' : 'Comincia' }, a.token ? tokenText(a.token) : '…');
   const top = [h('span', { className: 'viso' }, face(a.id), cloud), h('span', { className: 'cosa' }, h('strong', {}, a.nome), h('span', { className: 'soft' }, stateOf(a))), a.ai !== 'claude' && h('span', { className: 'ia' }, AI[a.ai]), h('span', { className: 'livello ' + l[0], title: 'Carico ' + l[1].toLowerCase() }, h('i'), l[1])];
   return h('section', { className: 'persona', 'aria-label': a.nome, style: hue(a.id) }, past ? h('div', { className: 'testa' }, top) : h('button', { className: 'testa', 'data-id': a.id, 'aria-label': 'Apri ' + a.nome + ': ' + stateOf(a), onclick: () => { location.hash = encodeURIComponent(a.id); } }, top), stats(a),
     h('div', { className: 'chat' }, h('div', { className: 'detti' }, [...(past || []), ...c.said].map(m => m.tu ? h('div', { className: 'detto tu' }, m.tu) : h('div', { className: 'detto' }, m.t))),
